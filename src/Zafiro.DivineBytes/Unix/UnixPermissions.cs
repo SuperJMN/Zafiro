@@ -14,7 +14,7 @@ public enum Permission
     OtherWrite = 1 << 7,  // 128
     OtherExec = 1 << 8,   // 256
 
-    // Combinaciones comunes
+    // Common combinations
     OwnerAll = OwnerRead | OwnerWrite | OwnerExec,
     GroupAll = GroupRead | GroupWrite | GroupExec,
     OtherAll = OtherRead | OtherWrite | OtherExec,
@@ -51,7 +51,7 @@ public struct UnixPermissions
         OtherExec = otherExec;
     }
 
-    // Constructor más cómodo usando flags
+    // Builds the permissions from flags
     public UnixPermissions(Permission permissions)
     {
         OwnerRead = permissions.HasFlag(Permission.OwnerRead);
@@ -65,7 +65,7 @@ public struct UnixPermissions
         OtherExec = permissions.HasFlag(Permission.OtherExec);
     }
 
-    // Método para obtener los permisos como flags
+    // Returns the permissions as flags
     public Permission ToPermission()
     {
         Permission result = Permission.None;
@@ -83,13 +83,13 @@ public struct UnixPermissions
         return result;
     }
 
-    // Operador de conversión implícita desde Permission
+    // Implicit conversion from Permission
     public static implicit operator UnixPermissions(Permission permissions)
     {
         return new UnixPermissions(permissions);
     }
 
-    // Operador de conversión implícita hacia Permission
+    // Implicit conversion to Permission
     public static implicit operator Permission(UnixPermissions permissions)
     {
         return permissions.ToPermission();

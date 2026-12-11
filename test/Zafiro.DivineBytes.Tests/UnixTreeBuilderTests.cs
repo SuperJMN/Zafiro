@@ -1,54 +1,47 @@
-﻿using System.Text;
+using System.Text;
 using Zafiro.DivineBytes.Unix;
 
 namespace Zafiro.DivineBytes.Tests;
 
 public class UnixTreeBuilderTests
 {
-    private readonly IMetadataResolver resolver = new TestMetadataResolver();
-    private readonly UnixTreeBuilder builder;
+    private const Permission Mode0755 = Permission.OwnerAll | Permission.GroupRead | Permission.GroupExec | Permission.OtherRead | Permission.OtherExec;
+    private const Permission Mode0644 = Permission.OwnerRead | Permission.OwnerWrite | Permission.GroupRead | Permission.OtherRead;
 
-    public UnixTreeBuilderTests()
-    {
-        builder = new UnixTreeBuilder(resolver);
-    }
-    
     [Fact]
-    public void Test1()
+    public void Without_a_resolver_directories_are_0755_files_0644_and_owned_by_root_at_every_level()
     {
-        // Arrange
-        var f1 = new Resource("script.sh", ByteSource.FromString("#!/bin/bash", Encoding.Default));
-        var f2 = new Resource("readme.txt", ByteSource.FromString("Hola mundo", Encoding.Default));
-        var f3 = new Resource("data.bin",   ByteSource.FromString("010101",     Encoding.Default));
+        var root = new Container("root",
+            new Container("logs",
+                new Container("archive", File("old.log")),
+                File("today.log")),
+            File("data.bin"));
 
-        var logs = new Container("logs", f1);
-        var docs = new Container("docs", f2);
-        var root = new Container("root", logs, docs, f3);
+        var tree = root.ToUnixDirectory();
 
-        // Act
-        var secureRoot = builder.Build(root);
-
-        // Assert: directorio raíz
-        Assert.Equal("root", secureRoot.Name);
-        Assert.True(secureRoot.Permissions.OwnerRead);
-        Assert.False(secureRoot.Permissions.GroupWrite);
-        Assert.Equal(0, secureRoot.OwnerId);
-
-        // Assert: subdirectorio logs y su fichero
-        var logsDir = secureRoot.Subdirectories.Single(d => d.Name == "logs");
-        Assert.True(logsDir.Permissions.OwnerExec);
-        var script = logsDir.Files.Single(f => f.Name == "script.sh");
-        Assert.True(script.Permissions.OwnerExec);
-
-        // Assert: subdirectorio docs y su fichero
-        var docsDir = secureRoot.Subdirectories.Single(d => d.Name == "docs");
-        var readme  = docsDir.Files.Single(f => f.Name == "readme.txt");
-        Assert.True(readme.Permissions.OwnerWrite);
-        Assert.False(readme.Permissions.OwnerExec);
-
-        // Assert: fichero suelto data.bin
-        var data = secureRoot.Files.Single(f => f.Name == "data.bin");
-        Assert.True(data.Permissions.OwnerRead);
-        Assert.False(data.Permissions.OwnerWrite);
+        var logs = tree.Subdirectories.Single();
+        var archive = logs.Subdirectories.Single();
+        var directories = new[] { tree, logs, archive };
+        var files = new[] { tree.Files.Single(), logs.Files.Single(), archive.Files.Single() };
+        Assert.All(directories, d => Assert.Equal((Mode0755, 0), (d.Permissions.ToPermission(), d.OwnerId)));
+        Assert.All(files, f => Assert.Equal((Mode0644, 0), (f.Permissions.ToPermission(), f.OwnerId)));
     }
+
+    [Fact]
+    public void A_custom_resolver_decides_the_permissions_and_owner_of_each_file_and_directory()
+    {
+        var root = new Container("root",
+            new Container("bin", File("run.sh")),
+            File("readme.txt"));
+
+        var tree = root.ToUnixDirectory(new TestMetadataResolver());
+
+        var bin = tree.Subdirectories.Single();
+        Assert.Equal((TestMetadataResolver.RootDirectory, 10), (tree.Permissions.ToPermission(), tree.OwnerId));
+        Assert.Equal((TestMetadataResolver.OtherDirectory, 20), (bin.Permissions.ToPermission(), bin.OwnerId));
+        Assert.Equal((TestMetadataResolver.Script, 30), (bin.Files.Single().Permissions.ToPermission(), bin.Files.Single().OwnerId));
+        Assert.Equal((TestMetadataResolver.OtherFile, 40), (tree.Files.Single().Permissions.ToPermission(), tree.Files.Single().OwnerId));
+    }
+
+    private static Resource File(string name) => new(name, ByteSource.FromString(name, Encoding.UTF8));
 }

@@ -22,6 +22,3 @@ public static class DirectoryContentsExtensions
         return myResources.Concat(subcontainerResults);
     }
 }
-
-// Helper class to represent a container as INamedWithPath
-internal record ContainerWithPath(Path Path, string Name) : INamedWithPath;

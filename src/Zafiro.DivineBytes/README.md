@@ -19,7 +19,8 @@ Depends on `Zafiro` (CSharpFunctionalExtensions, System.Reactive) and
 | `IByteSource` | `IObservable<byte[]>` with `Bytes` (the chunks) and `Maybe<long> Length` (known size, if any). |
 | `ByteSource` | The default implementation and the factory methods (`FromString`, `FromBytes`, `FromStreamFactory`…). |
 | `INamedByteSource`, `Resource` | A byte source with a `Name`: a file, without a file system. |
-| `IContainer`, `INamedContainer`, `Container` | A tree of named byte sources: a directory, without a file system. |
+| `IContainer`, `RootContainer` | A tree of named byte sources and its root, which has no name. |
+| `INamedContainer`, `Container` | A named tree: a directory, without a file system. Its name is never empty. |
 | `Path` | A `/`-separated, immutable path value (`Zafiro.DivineBytes.Path`, not `System.IO.Path`). |
 
 ## Create a source
@@ -98,11 +99,17 @@ foreach (var resource in root.ResourcesWithPathsRecursive())
 Result written = await root.WriteTo("/tmp/site");    // writes the whole tree to disk
 
 // Or build a tree from "a/b/c.txt"-style keys
-Result<Container> tree = new Dictionary<string, IByteSource>
+Result<RootContainer> tree = new Dictionary<string, IByteSource>
 {
     ["docs/readme.txt"] = ByteSource.FromString("read me"),
 }.ToDirectoryTree();
 ```
+
+A `RootContainer` is the root of a tree and has no name; `WithName` turns it
+into a `Container` and `AsRoot` drops a container's name. `new Container`
+and `WithName` throw `ArgumentException` for an empty or whitespace name.
+`NamedContainer`, `NamedByteSource` and `UnixDirectory.Children` are obsolete:
+use `Container`, `Resource`, and `Subdirectories` and `Files`.
 
 `WriteTo(directory)` checks the whole tree first: a name that would land
 outside the directory (`..`, an absolute path) makes it fail, naming every

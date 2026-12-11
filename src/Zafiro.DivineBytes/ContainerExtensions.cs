@@ -13,24 +13,25 @@ public static class ContainerExtensions
     /// </summary>
     public static Result<RootContainer> ToRootContainer(this IEnumerable<KeyValuePair<string, IByteSource>> files)
     {
-        return files.ToDirectoryTree()
-            .Map(container => new RootContainer(container.Resources, container.Subcontainers));
+        return files.ToDirectoryTree();
     }
 
     /// <summary>
     /// Create a named container from a root container
     /// </summary>
-    public static NamedContainer WithName(this RootContainer root, string name)
+    /// <exception cref="ArgumentException"><paramref name="name"/> is null, empty or whitespace.</exception>
+    public static Container WithName(this RootContainer root, string name)
     {
-        return new NamedContainer(name, root.Resources, root.Subcontainers);
+        return new Container(name, root.Resources, root.Subcontainers);
     }
 
     /// <summary>
     /// Create a named container from an existing container
     /// </summary>
-    public static NamedContainer WithName(this INamedContainer container, string name)
+    /// <exception cref="ArgumentException"><paramref name="name"/> is null, empty or whitespace.</exception>
+    public static Container WithName(this INamedContainer container, string name)
     {
-        return new NamedContainer(name, container.Resources, container.Subcontainers);
+        return new Container(name, container.Resources, container.Subcontainers);
     }
 
     /// <summary>

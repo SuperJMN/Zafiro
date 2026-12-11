@@ -10,11 +10,22 @@ public static class Extensions
         return builder.Build(dir);
     }
 
+    /// <summary>
+    /// Builds the Unix tree of a root, which has no name: the resulting root directory is named <c>""</c>, and the
+    /// resolver is asked for its metadata as for a directory of that name.
+    /// </summary>
     public static UnixDirectory ToUnixDirectory(
         this IContainer container,
         IMetadataResolver? resolver = null)
     {
-        var named = new Container("", container.Resources, container.Subcontainers);
-        return named.ToUnixDirectory(resolver);
+        return new Root(container).ToUnixDirectory(resolver);
+    }
+
+    // UnixDirectory and IMetadataResolver take a name, and the name of a Unix tree's root is empty.
+    private sealed class Root(IContainer root) : INamedContainer
+    {
+        public string Name => "";
+        public IEnumerable<INamedContainer> Subcontainers => root.Subcontainers;
+        public IEnumerable<INamedByteSource> Resources => root.Resources;
     }
 }

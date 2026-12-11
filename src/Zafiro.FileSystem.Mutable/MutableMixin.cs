@@ -31,7 +31,7 @@ public static class MutableMixin
 
     public static Task<Result<INamedByteSource>> AsReadOnly(this IMutableFile file)
     {
-        return file.GetContents().Map(data => (INamedByteSource)new NamedByteSource(file.Name, data));
+        return file.GetContents().Map(data => (INamedByteSource)new Resource(file.Name, data));
     }
 
     public static Task<Result> CreateFileWithContents(this IMutableDirectory directory, string name, IByteSource data)
@@ -85,7 +85,7 @@ public static class MutableMixin
 
         return from file in files
                from subdir in subDirs
-               select (INamedContainer)new NamedContainer(directory.Name, file, subdir);
+               select (INamedContainer)new Container(directory.Name, file, subdir);
     }
 }
 

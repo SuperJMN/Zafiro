@@ -3,6 +3,7 @@ using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
 using System.Text;
 using CSharpFunctionalExtensions;
+using Zafiro.CSharpFunctionalExtensions;
 using Zafiro.Reactive;
 
 namespace Zafiro.DivineBytes;
@@ -101,10 +102,7 @@ public static class ByteSourceExtensions
             throw new ArgumentNullException(nameof(source));
         }
 
-        return source.Bytes
-            .Select(chunk => Result.Success(chunk))
-            .Catch<Result<byte[]>, Exception>(ex =>
-                Observable.Return(Result.Failure<byte[]>(ex.Message)));
+        return source.Bytes.ToResult();
     }
 
     /// <summary>

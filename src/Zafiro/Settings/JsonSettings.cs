@@ -186,26 +186,15 @@ public sealed class JsonSettings<T> : ISettings<T>, IDisposable
             {
                 return Result.Success(current.Value);
             }
-        }
 
-        var load = store.Load(path, createDefault);
-        if (load.IsFailure)
-        {
-            return load;
-        }
-
-        lock (gate)
-        {
-            if (disposed)
+            // Loading under the lock keeps concurrent first loads from racing to create the file with its default.
+            var load = store.Load(path, createDefault);
+            if (load.IsFailure)
             {
-                return Result.Failure<T>("Settings disposed.");
+                return load;
             }
 
-            if (!current.HasValue)
-            {
-                current = load.Value;
-            }
-
+            current = load.Value;
             return Result.Success(current.Value);
         }
     }

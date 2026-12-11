@@ -3,12 +3,12 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reactive.Concurrency;
-using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using CSharpFunctionalExtensions;
+using Zafiro.CSharpFunctionalExtensions;
 
 namespace Zafiro.Reactive;
 
@@ -65,7 +65,12 @@ int bufferSize = 1_048_576)
             cancellationToken.Register(() => observer.OnError(new OperationCanceledException(cancellationToken))));
 
         // Every early end is an OnError, which EndWithFailure turns into the last item.
-        return source
+        // Defer keeps a token cancelled before the call from subscribing to the source and writing a chunk.
+        return Observable.Defer(() =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return source;
+            })
             .Timeout(chunkReadTimeout.Value, readTimeout, scheduler)
             .Select(chunk =>
             {
@@ -75,61 +80,8 @@ int bufferSize = 1_048_576)
             })
             .Concat()
             .TakeUntil(cancellation)
-            .EndWithFailure()
+            .EndWithFailure(error => Result.Failure(error.Message))
             .DefaultIfEmpty(Result.Success());
-    }
-
-    /// <summary>
-    /// Turns the error of the sequence into a failure, its last item, emitted only after the subscription to the
-    /// sequence has been disposed, so the source is released before the caller sees the result. Catch would emit
-    /// the failure first and dispose afterwards.
-    /// </summary>
-    private static IObservable<Result> EndWithFailure(this IObservable<Result> results)
-    {
-        return Observable.Create<Result>(observer =>
-        {
-            var gate = new object();
-            var subscribed = false;
-            Exception? earlyError = null;
-            var subscription = new SingleAssignmentDisposable();
-
-            void Fail(Exception error)
-            {
-                subscription.Dispose();
-                observer.OnNext(Result.Failure(error.Message));
-                observer.OnCompleted();
-            }
-
-            subscription.Disposable = results.Subscribe(
-                observer.OnNext,
-                error =>
-                {
-                    lock (gate)
-                    {
-                        // An error raised while subscribing waits until there is a subscription to dispose.
-                        if (!subscribed)
-                        {
-                            earlyError = error;
-                            return;
-                        }
-                    }
-
-                    Fail(error);
-                },
-                observer.OnCompleted);
-
-            lock (gate)
-            {
-                subscribed = true;
-            }
-
-            if (earlyError != null)
-            {
-                Fail(earlyError);
-            }
-
-            return subscription;
-        });
     }
 
     public static async Task<string> ReadToEnd(this Stream stream, Encoding? encoding = null)

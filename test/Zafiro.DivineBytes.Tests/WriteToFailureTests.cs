@@ -180,6 +180,19 @@ public class WriteToFailureTests
         Assert.True(result.IsFailure);
     }
 
+    [Fact]
+    public async Task A_token_cancelled_before_the_call_makes_WriteTo_write_nothing()
+    {
+        var destination = new FailingStream(failingWrite: int.MaxValue);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        var result = await FiveChunks().WriteTo(destination, cancellationToken: cancellation.Token).WaitAsync(Guard);
+
+        Assert.True(result.IsFailure);
+        Assert.Equal(0, destination.WriteCalls);
+    }
+
     private static IByteSource FiveChunks() => ByteSource.FromBytes(new byte[ChunkCount * ChunkSize], ChunkSize);
 
     private static IByteSource FailingSource() =>

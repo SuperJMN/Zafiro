@@ -78,17 +78,17 @@ All write operations already return `Result`:
 
 ```csharp
 // Write to stream (final result)
-var result = await byteSource.WriteTo(outputStream, cancellationToken);
+var result = await byteSource.WriteTo(outputStream, cancellationToken: cancellationToken);
 
 // Write to file path
-var result = await byteSource.WriteTo("/path/to/file.bin", cancellationToken);
+var result = await byteSource.WriteTo("/path/to/file.bin", cancellationToken: cancellationToken);
 
 // Chunked write with per-chunk progress
-byteSource.WriteToChunked(outputStream, cancellationToken)
+byteSource.WriteToChunked(outputStream, cancellationToken: cancellationToken)
     .Successes()
     .Subscribe(_ => progressReporter.Increment());
 
-byteSource.WriteToChunked(outputStream, cancellationToken)
+byteSource.WriteToChunked(outputStream, cancellationToken: cancellationToken)
     .Failures()
     .Subscribe(error => logger.Error(error));
 ```

@@ -103,8 +103,8 @@ Result<Container> tree = new Dictionary<string, IByteSource>
 ```
 
 `WriteTo(directory)` checks the whole tree first: a name that would land
-outside the directory (`..`, an absolute path) makes it fail, naming that
-resource, and nothing is written.
+outside the directory (`..`, an absolute path) makes it fail, naming every
+such resource, and nothing is written.
 
 `Zafiro.DivineBytes.System.IO.DirectoryContainer` exposes a real directory
 (through System.IO.Abstractions) as an `INamedContainer`, read lazily.

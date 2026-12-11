@@ -4,7 +4,7 @@ namespace Zafiro.UserStorage;
 
 internal static class UserStoragePath
 {
-    private static readonly char[] InvalidChars = [Path.ChunkSeparator, '\\', ':', '*', '?', '"', '<', '>', '|'];
+    private static readonly char[] InvalidChars = ['\\', ':', '*', '?', '"', '<', '>', '|'];
 
     public static Result ValidateFileKey(Path key)
     {

@@ -35,4 +35,94 @@ public class PathTests
 
         Assert.Equal(new Path("../.."), relative);
     }
+
+    public static TheoryData<Path> EmptyPaths => new()
+    {
+        new Path(""),
+        (Path)"",
+        Path.Empty,
+        new Path("/"),
+    };
+
+    [Theory]
+    [MemberData(nameof(EmptyPaths))]
+    public void Every_empty_path_is_the_empty_path_with_no_fragments(Path empty)
+    {
+        Assert.Equal(Path.Empty, empty);
+        Assert.Empty(empty.RouteFragments);
+    }
+
+    [Theory]
+    [MemberData(nameof(EmptyPaths))]
+    public void Every_empty_path_behaves_as_the_empty_path(Path empty)
+    {
+        Assert.Equal("a", empty.Combine("a").ToString());
+        Assert.Equal("", empty.Name());
+        Assert.True(empty.Parent().HasNoValue);
+        Assert.Empty(empty.Parents());
+        Assert.Equal("a/b/c", new Path("a/b/c").MakeRelativeTo(empty).ToString());
+        Assert.Equal("../..", empty.MakeRelativeTo(new Path("a/b")).ToString());
+    }
+
+    [Theory]
+    [InlineData("a//b")]
+    [InlineData("/a/b")]
+    [InlineData("a/b/")]
+    public void A_string_with_empty_segments_drops_them(string path)
+    {
+        var parsed = new Path(path);
+
+        Assert.Equal(new Path("a/b"), parsed);
+        Assert.Equal(["a", "b"], parsed.RouteFragments);
+    }
+
+    [Fact]
+    public void The_implicit_conversion_from_a_string_drops_empty_segments()
+    {
+        Path path = "/a//b/";
+
+        Assert.Equal(["a", "b"], path.RouteFragments);
+    }
+
+    [Theory]
+    [InlineData("a/b")]
+    [InlineData("")]
+    public void The_fragments_constructor_rejects_a_fragment_that_is_empty_or_holds_the_separator(string fragment)
+    {
+        Assert.Throws<ArgumentException>(() => new Path(["a", fragment]));
+    }
+
+    [Fact]
+    public void NameWithoutExtension_of_the_empty_path_is_empty_like_its_name()
+    {
+        Assert.Equal("", Path.Empty.NameWithoutExtension());
+    }
+
+    [Theory]
+    [InlineData("dir/file.tar.gz", "file.tar")]
+    [InlineData("dir/file", "file")]
+    public void NameWithoutExtension_drops_the_last_extension_of_the_name(string path, string expected)
+    {
+        Assert.Equal(expected, new Path(path).NameWithoutExtension());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("a//b")]
+    [InlineData("/a")]
+    [InlineData("a/")]
+    public void Create_rejects_a_blank_path_and_one_with_empty_segments(string path)
+    {
+        Assert.True(Path.Create(path).IsFailure);
+    }
+
+    [Fact]
+    public void Create_accepts_a_valid_path()
+    {
+        var created = Path.Create("a/b");
+
+        Assert.True(created.IsSuccess);
+        Assert.Equal(["a", "b"], created.Value.RouteFragments);
+    }
 }

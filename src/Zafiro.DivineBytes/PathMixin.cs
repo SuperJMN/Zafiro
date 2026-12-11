@@ -38,10 +38,10 @@ public static class PathMixin
 
     public static string NameWithoutExtension(this Path path)
     {
-        var last = path.RouteFragments.Last();
-        var lastIndex = last.LastIndexOf('.');
+        var name = path.Name();
+        var lastIndex = name.LastIndexOf('.');
 
-        return lastIndex < 0 ? last : last[..lastIndex];
+        return lastIndex < 0 ? name : name[..lastIndex];
     }
 
     public static Maybe<string> Extension(this Path path)

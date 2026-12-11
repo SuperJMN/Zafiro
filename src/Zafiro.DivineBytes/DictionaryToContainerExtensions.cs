@@ -39,7 +39,7 @@ public static class DictionaryToContainerExtensions
 
         public Result Add(string key, IByteSource content)
         {
-            var segments = key.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var segments = new Path(key).RouteFragments.ToArray();
 
             if (segments.Length == 0)
             {

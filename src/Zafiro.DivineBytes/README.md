@@ -118,6 +118,11 @@ string name = path.Name();                   // theme.json
 Result<Path> checkedPath = Path.Create(userInput);
 ```
 
+A path is relative and its fragments are never empty: the string forms drop
+empty segments (`""` and `"/"` are `Path.Empty`, `"/a//b/"` is `a/b`), the
+constructor that takes fragments throws `ArgumentException` for an empty one or
+one holding `/`, and `Path.Create` fails on blank input or any empty segment.
+
 `Path` clashes with `System.IO.Path`; most consumers add
 `global using Path = Zafiro.DivineBytes.Path;`.
 

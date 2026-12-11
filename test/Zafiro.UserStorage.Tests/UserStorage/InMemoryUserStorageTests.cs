@@ -60,16 +60,6 @@ public class InMemoryUserStorageTests
     }
 
     [Fact]
-    public async Task Save_rejects_separator_inside_manual_key_fragment()
-    {
-        var storage = new InMemoryUserStorage();
-
-        var result = await storage.Save(new Path(["settings/graphics"]), ByteSource.FromBytes([]));
-
-        Assert.True(result.IsFailure);
-    }
-
-    [Fact]
     public async Task Save_copies_source_bytes()
     {
         var storage = new InMemoryUserStorage();

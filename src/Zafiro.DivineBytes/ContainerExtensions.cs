@@ -8,9 +8,10 @@ namespace Zafiro.DivineBytes;
 public static class ContainerExtensions
 {
     /// <summary>
-    /// Convert a dictionary to a root container (no artificial name needed)
+    /// Builds a root container from pairs of file paths and their byte sources, validated as
+    /// <see cref="DictionaryToContainerExtensions.ToDirectoryTree"/> says.
     /// </summary>
-    public static Result<RootContainer> ToRootContainer(this Dictionary<string, IByteSource> files)
+    public static Result<RootContainer> ToRootContainer(this IEnumerable<KeyValuePair<string, IByteSource>> files)
     {
         return files.ToDirectoryTree()
             .Map(container => new RootContainer(container.Resources, container.Subcontainers));

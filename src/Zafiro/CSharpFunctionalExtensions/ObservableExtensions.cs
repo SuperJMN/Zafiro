@@ -2,6 +2,7 @@ using System;
 using System.Reactive;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using CSharpFunctionalExtensions;
 using JetBrains.Annotations;
@@ -212,7 +213,8 @@ public static class ObservableExtensions
 
     /// <summary>
     /// Turns the error of the sequence into its last item, built by <paramref name="failure"/>, emitted only after the
-    /// subscription to the sequence has been disposed, so the source is released before the caller sees the failure.
+    /// subscription to the sequence has been disposed and what that disposal left pending (<see cref="PendingRelease"/>)
+    /// is released, so the source is released before the caller sees the failure.
     /// Catch would emit the failure first and dispose afterwards.
     /// </summary>
     internal static IObservable<T> EndWithFailure<T>(this IObservable<T> source, Func<Exception, T> failure)
@@ -226,9 +228,22 @@ public static class ObservableExtensions
 
             void Fail(Exception error)
             {
-                subscription.Dispose();
-                observer.OnNext(failure(error));
-                observer.OnCompleted();
+                var release = PendingRelease.Of(subscription);
+
+                if (release.IsCompleted)
+                {
+                    Emit();
+                }
+                else
+                {
+                    release.ContinueWith(_ => Emit(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                }
+
+                void Emit()
+                {
+                    observer.OnNext(failure(error));
+                    observer.OnCompleted();
+                }
             }
 
             subscription.Disposable = source.Subscribe(

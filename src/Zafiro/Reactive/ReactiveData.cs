@@ -1,8 +1,11 @@
 ﻿using System;
 using System.Buffers;
 using System.IO;
+using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Zafiro.Reactive;
 
@@ -11,9 +14,8 @@ public static class ReactiveData
     private const int DefaultBufferSize = 1_048_576;
 
     /// <summary>
-    /// Creates an observable sequence from a stream factory.
-    /// The stream's lifecycle is managed by the observable using Observable.Using.
-    /// When the sequence completes or is disposed, the stream is automatically closed.
+    /// Creates an observable sequence from a stream factory: every subscription calls the factory and reads
+    /// and disposes that stream as <see cref="ToObservable(Stream, int)"/> says.
     /// </summary>
     /// <param name="streamFactory">A factory function that creates a Stream instance.</param>
     /// <param name="bufferSize">The size of the buffer used to read from the stream.</param>
@@ -24,79 +26,38 @@ public static class ReactiveData
     }
 
     /// <summary>
-    /// Converts a Stream into an observable sequence of byte arrays.
-    /// Uses optimized techniques to reduce garbage collector pressure
-    /// and improve overall performance.
+    /// Converts a Stream into an observable sequence of byte arrays, each one a new array that the observer owns.
+    /// The observable is single-use: the first subscription reads <paramref name="stream"/> from its current
+    /// position and disposes it.
     /// </summary>
-    /// <param name="stream">The stream to convert.</param>
-    /// <param name="bufferSize">The size of the buffer used to read from the stream (80KB by default).</param>
+    /// <remarks>
+    /// <para>
+    /// The stream is disposed before <c>OnCompleted</c> or <c>OnError</c> is signalled, so whatever continues from
+    /// the end of the sequence finds it released.
+    /// </para>
+    /// <para>
+    /// Disposing the subscription does not wait. It cancels the read that is pending, through its token, and the
+    /// stream is disposed when that read has returned, never under it; the chunk it brought is not delivered. A
+    /// subscription disposed before the reading has started disposes the stream at once.
+    /// </para>
+    /// <para>
+    /// Reading starts once <c>Subscribe</c> has returned, so that an observer that unsubscribes at a chunk stops
+    /// the reading at that chunk, also when the reads complete synchronously. A subscription made on a thread
+    /// where Rx is subscribing (inside an operator, <c>await</c> or a subscription that starts in one) reads when
+    /// that subscription is in place, still inside the outermost <c>Subscribe</c>. Any other subscription reads
+    /// on the thread pool; there, chunks that are read before the caller holds the subscription are still read
+    /// after an unsubscription at the first one.
+    /// </para>
+    /// <para>
+    /// A read that fails, or that the stream cancels by itself, is an <c>OnError</c>.
+    /// </para>
+    /// </remarks>
+    /// <param name="stream">The stream to convert. The observable owns it once it is subscribed.</param>
+    /// <param name="bufferSize">The size of the buffer used to read from the stream, and so the largest chunk (1 MiB by default).</param>
     /// <returns>An observable sequence of byte arrays read from the stream.</returns>
     public static IObservable<byte[]> ToObservable(this Stream stream, int bufferSize = DefaultBufferSize)
     {
-        return Observable.Create<byte[]>(async (observer, cancellationToken) =>
-        {
-            byte[]? rentedBuffer = null;
-
-            try
-            {
-                // Rent the buffer from the pool to reduce GC pressure.
-                rentedBuffer = ArrayPool<byte>.Shared.Rent(bufferSize);
-
-                // Use Memory<byte> to take advantage of improvements in ReadAsync.
-                Memory<byte> memoryBuffer = new Memory<byte>(rentedBuffer, 0, bufferSize);
-
-                while (!cancellationToken.IsCancellationRequested)
-                {
-                    int bytesRead;
-                    try
-                    {
-                        // Asynchronously read from the stream using the cancellation token.
-                        bytesRead = await stream.ReadAsync(memoryBuffer, cancellationToken)
-                            .ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        // Exit the loop if the operation is cancelled.
-                        break;
-                    }
-                    catch (Exception ex)
-                    {
-                        observer.OnError(ex);
-                        // The Finally block will handle disposal
-                        return Disposable.Empty;
-                    }
-
-                    if (bytesRead <= 0)
-                        break; // End of stream reached
-
-                    // Create a copy of the read segment to avoid modifying the rented buffer.
-                    byte[] chunk = new byte[bytesRead];
-                    rentedBuffer.AsSpan(0, bytesRead).CopyTo(chunk);
-
-                    observer.OnNext(chunk);
-                }
-
-                if (!cancellationToken.IsCancellationRequested)
-                    observer.OnCompleted();
-            }
-            catch (Exception ex) when (!(ex is OperationCanceledException))
-            {
-                observer.OnError(ex);
-            }
-            finally
-            {
-                // Always return the buffer to the pool.
-                if (rentedBuffer != null)
-                {
-                    ArrayPool<byte>.Shared.Return(rentedBuffer);
-                }
-
-                stream.Dispose();
-            }
-
-            // No action is required on unsubscription, so return an empty Disposable.
-            return Disposable.Empty;
-        });
+        return new StreamChunks(stream, bufferSize);
     }
 
     /// <summary>
@@ -164,5 +125,138 @@ public static class ReactiveData
 
             return Disposable.Empty;
         });
+    }
+
+    private sealed class StreamChunks(Stream stream, int bufferSize) : IObservable<byte[]>
+    {
+        public IDisposable Subscribe(IObserver<byte[]> observer)
+        {
+            var reading = new Reading(stream, bufferSize, observer);
+
+            // The reading starts once this call has returned, when the observer can hold the subscription: on
+            // Rx's trampoline when it runs on this thread, which is when every subscription under way on it is in
+            // place, and on the thread pool otherwise.
+            if (CurrentThreadScheduler.IsScheduleRequired)
+            {
+                Task.Run(reading.Start);
+            }
+            else
+            {
+                CurrentThreadScheduler.Instance.Schedule(reading.Start);
+            }
+
+            return reading;
+        }
+    }
+
+    /// <summary>One subscription to the chunks of a stream: it reads, releases and then signals the end.</summary>
+    private sealed class Reading(Stream stream, int bufferSize, IObserver<byte[]> observer) : IDisposable
+    {
+        private const int NotStarted = 0;
+        private const int Started = 1;
+        private const int Released = 2;
+
+        private readonly CancellationTokenSource unsubscription = new();
+        private readonly TaskCompletionSource released = new();
+        private int state = NotStarted;
+
+        public void Start()
+        {
+            if (Interlocked.CompareExchange(ref state, Started, NotStarted) == NotStarted)
+            {
+                _ = Read();
+            }
+        }
+
+        public void Dispose()
+        {
+            unsubscription.Cancel();
+
+            if (Interlocked.CompareExchange(ref state, Released, NotStarted) == NotStarted)
+            {
+                // Nothing reads the stream and nothing will.
+                Release();
+            }
+            else
+            {
+                // The loop releases the stream when the read that is pending returns.
+                PendingRelease.Add(released.Task);
+            }
+        }
+
+        private async Task Read()
+        {
+            var token = unsubscription.Token;
+            byte[]? buffer = null;
+            Exception? error = null;
+
+            try
+            {
+                buffer = ArrayPool<byte>.Shared.Rent(bufferSize);
+                var memory = new Memory<byte>(buffer, 0, bufferSize);
+
+                while (!token.IsCancellationRequested)
+                {
+                    var bytesRead = await stream.ReadAsync(memory, token).ConfigureAwait(false);
+
+                    if (bytesRead <= 0 || token.IsCancellationRequested)
+                    {
+                        break;
+                    }
+
+                    // The observer owns the chunk; the rented buffer is read into again.
+                    observer.OnNext(memory[..bytesRead].ToArray());
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                // The subscription was disposed during the read.
+            }
+            catch (Exception exception)
+            {
+                error = exception;
+            }
+
+            if (buffer is not null)
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+
+            var releaseError = Release();
+            error ??= releaseError;
+
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (error is null)
+            {
+                observer.OnCompleted();
+            }
+            else
+            {
+                observer.OnError(error);
+            }
+        }
+
+        private Exception? Release()
+        {
+            Volatile.Write(ref state, Released);
+
+            try
+            {
+                stream.Dispose();
+                return null;
+            }
+            catch (Exception exception)
+            {
+                return exception;
+            }
+            finally
+            {
+                released.TrySetResult();
+            }
+        }
     }
 }

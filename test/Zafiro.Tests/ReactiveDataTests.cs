@@ -54,13 +54,67 @@ namespace Zafiro.Tests
             Assert.False(stream.CanRead);
         }
 
+        [Fact]
+        public void ToObservable_disposes_the_stream_before_it_signals_the_completion()
+        {
+            var stream = new MemoryStream(new byte[] { 1, 2, 3 });
+            bool? readableAtCompletion = null;
+
+            stream.ToObservable(1).ToList().Subscribe(_ => { }, () => readableAtCompletion = stream.CanRead);
+
+            Assert.False(readableAtCompletion);
+        }
+
+        [Fact]
+        public async Task ToObservable_disposes_the_stream_before_it_signals_the_error()
+        {
+            var stream = new ErrorStream();
+            var readableAtTheError = new TaskCompletionSource<bool>();
+
+            using var subscription = stream.ToObservable(10).Subscribe(_ => { }, _ => readableAtTheError.SetResult(stream.CanRead));
+
+            Assert.False(await readableAtTheError.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        }
+
+        [Fact]
+        public async Task ToObservable_stops_reading_at_the_chunk_where_its_observer_unsubscribes()
+        {
+            var stream = new CountingStream(new byte[100]);
+
+            var first = await stream.ToObservable(10).FirstAsync();
+
+            Assert.Equal(10, first.Length);
+            Assert.Equal(90, stream.Unread);
+        }
+
+        [Fact]
+        public async Task ToObservable_makes_an_error_of_a_buffer_size_it_cannot_use()
+        {
+            var stream = new MemoryStream(new byte[] { 1, 2, 3 });
+
+            await Assert.ThrowsAnyAsync<Exception>(async () => await stream.ToObservable(-1).ToList());
+
+            Assert.False(stream.CanRead);
+        }
+
+        private sealed class CountingStream : MemoryStream
+        {
+            public CountingStream(byte[] content) : base(content)
+            {
+            }
+
+            public int Unread { get; private set; }
+
+            protected override void Dispose(bool disposing)
+            {
+                Unread = (int)(Length - Position);
+                base.Dispose(disposing);
+            }
+        }
+
         private class ErrorStream : MemoryStream
         {
-            public override Task<int> ReadAsync(byte[] buffer, int offset, int count, System.Threading.CancellationToken cancellationToken)
-            {
-                throw new Exception("Test exception");
-            }
-            // Add other overrides if needed...
+            public override int Read(byte[] buffer, int offset, int count) => throw new Exception("Test exception");
         }
 
         [Fact]

@@ -133,8 +133,8 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// <remarks>
     /// Meets the contract of <see cref="IByteSource"/> when <paramref name="streamFactory"/> returns a new stream,
     /// at the start of the content, on every call: each subscription calls it once, reads that stream to its end
-    /// and disposes it when the subscription completes, fails or is disposed. Creating the source does not call
-    /// the factory.
+    /// and disposes it before it signals the completion or the error, or once the read that is pending returns
+    /// when the subscription is disposed. Creating the source does not call the factory.
     /// </remarks>
     /// <param name="streamFactory">A factory method that returns a new Stream to read from. The source owns the stream it returns.</param>
     /// <param name="bufferSize">Size of each emitted chunk.</param>
@@ -240,8 +240,9 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// <remarks>
     /// Meets the contract of <see cref="IByteSource"/> when <paramref name="streamFactory"/> produces a new
     /// stream, at the start of the content, on every call: each subscription calls it once, reads that stream to
-    /// its end and disposes it when the subscription completes, fails or is disposed. Creating the source does
-    /// not call the factory, and a factory that fails makes that subscription fail. This is the factory for
+    /// its end and disposes it before it signals the completion or the error, or once the read that is pending
+    /// returns when the subscription is disposed. Creating the source does not call the factory, and a factory
+    /// that fails makes that subscription fail. This is the factory for
     /// content that has to be requested, such as a download: the request is made when the source is read.
     /// Known gap: a stream the factory produces after the subscription was disposed is not disposed yet.
     /// </remarks>

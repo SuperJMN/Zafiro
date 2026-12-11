@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reactive.Concurrency;
+using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
+using System.Reactive.Threading.Tasks;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -85,14 +87,48 @@ int bufferSize = 1_048_576)
                     .Select(chunk =>
                     {
                         var data = prepare(chunk);
-                        return Observable.FromAsync(ct => output.WriteAsync(data, 0, data.Length, ct), scheduler)
-                            .Select(_ => Result.Success());
+                        return WriteChunk(output, data, scheduler);
                     })
                     .Concat()
                     .TakeUntil(readTimeout.Merge(cancellation));
             })
             .EndWithFailure(error => Result.Failure(error.Message))
             .DefaultIfEmpty(Result.Success());
+    }
+
+    /// <summary>
+    /// Writes one chunk when subscribed and emits a success once it is written. Disposed during the write, it cancels
+    /// the write's token and hands the write to <see cref="PendingRelease"/>, so that a result of the pipeline waits
+    /// for it: the caller can close the destination once it has the result.
+    /// </summary>
+    private static IObservable<Result> WriteChunk(Stream output, byte[] data, IScheduler scheduler)
+    {
+        return Observable.Create<Result>(observer =>
+        {
+            var cancellation = new CancellationTokenSource();
+            Task write;
+            try
+            {
+                write = output.WriteAsync(data, 0, data.Length, cancellation.Token);
+            }
+            catch (Exception error)
+            {
+                write = Task.FromException(error);
+            }
+
+            var signal = write.ToObservable(scheduler).Select(_ => Result.Success()).Subscribe(observer);
+
+            return Disposable.Create(() =>
+            {
+                signal.Dispose();
+                if (!write.IsCompleted)
+                {
+                    cancellation.Cancel();
+                    // PendingRelease takes a task that never faults, however the write ends.
+                    PendingRelease.Add(write.ContinueWith(_ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default));
+                }
+            });
+        });
     }
 
     public static async Task<string> ReadToEnd(this Stream stream, Encoding? encoding = null)

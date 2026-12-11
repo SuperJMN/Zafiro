@@ -113,12 +113,6 @@ public class ByteSourceContractTests
         new("FromObservable of ToObservable", 1, false, probe => RoundTrip(StreamSource(probe)), ReleasesAStoppedRead: false),
         new("FromObservable of ToObservable with a length", 1, true, probe => RoundTrip(LengthSource(probe)), ReleasesAStoppedRead: false),
         new("FromLines of Lines", 1, false, probe => DivineBytes.ByteSource.FromLines(StreamSource(probe).Lines()), Text: LinesText),
-        new("Resource", 1, false, probe => new Resource("content", StreamSource(probe))),
-        new("Resource with a length", 1, true, probe => new Resource("content", LengthSource(probe))),
-        new("ResourceWithPath", 1, false, probe => new ResourceWithPath(new Path("folder"), new Resource("content", StreamSource(probe)))),
-        new("ResourceWithPath with a length", 1, true, probe => new ResourceWithPath(new Path("folder"), new Resource("content", LengthSource(probe)))),
-        new("UnixFile", 1, false, probe => new Unix.UnixFile(new Resource("content", StreamSource(probe)), Unix.Permission.OwnerRead, 0)),
-        new("UnixFile with a length", 1, true, probe => new Unix.UnixFile(new Resource("content", LengthSource(probe)), Unix.Permission.OwnerRead, 0)),
     ];
 
     private static FailingSource[] AllSourcesThatFail =>

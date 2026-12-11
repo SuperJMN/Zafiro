@@ -219,6 +219,7 @@ public sealed class Pipe
     public static Pipe GZip(CompressionLevel level = CompressionLevel.Optimal);
     public static Pipe GUnzip();
     public static Pipe Encode(Func<Stream, Stream> encoder);   // dest => new BrotliStream(dest, level)
+    public static Pipe Decode(Func<Stream, Stream> decoder, int chunkSize = ByteSource.DefaultChunkSize);   // input => new BrotliStream(input, CompressionMode.Decompress)
     public static Pipe Take(long bytes);
     public static Pipe Skip(long bytes);
     public static Pipe Rechunk(int size);
@@ -230,7 +231,9 @@ public sealed class Pipe
 A pipe holds no state of a read, so one instance serves any number of
 sources and reads. There is no `Pipe.Sha256(out hash)`: a pipe is reusable
 and one task is not. `Encode` wraps any write-through `Stream` codec; the
-four compression pipes are written over it and its decoding counterpart.
+four compression pipes are written over it and its decoding counterpart,
+`Decode`, which reads the codec's stream into chunks of `chunkSize` bytes at
+most, as `FromStreamFactory` reads a stream (#180).
 
 ## 5. Sinks, terminals and synchronous bridges
 
@@ -679,7 +682,7 @@ Per chunk, on the default 64 KiB chunks:
 | Source over memory | none: slices | none |
 | Source over a writer (`FromWriter`) | one array per `Write`, of the size written | one hand-over per `Write`, after which the reader resumes on the thread pool. A writer that writes field by field yields chunks of a few bytes; `Rechunk` merges them |
 | Operator that passes chunks on (`Take`, `Skip`, `Progress`, the pass-through values, `Finally`, `Timeout`, `Throttle`, `WithLength`, `Retry`) | none | one `MoveNextAsync` returning a `ValueTask<bool>`: a call and a step of the state machine when upstream completes synchronously |
-| Operator that builds chunks (`Compressed`, `Rechunk`, `Encode`) | one array per chunk it yields; its scratch buffer is rented, or for `Encode` allocated, once per read | none of its own |
+| Operator that builds chunks (`Compressed`, `Rechunk`, `Encode`, `Decode`) | one array per chunk it yields; the buffer `Encode` (and so `Compressed`) writes into is allocated once per read | none of its own |
 | Terminal (`WriteTo`, `Run`) | none | one `WriteAsync` |
 | `ReadAll` | the result, once, sized from `Length` when known | none |
 

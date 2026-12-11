@@ -39,7 +39,7 @@ public abstract class Sink<T>
 public delegate T Fold<T>(T state, ReadOnlySpan<byte> bytes);
 
 /// <summary>The factories of <see cref="Sink{T}"/>.</summary>
-public static class Sink
+public static partial class Sink
 {
     /// <summary>
     /// A sink that folds the bytes of a read into a state, which is its value: a run starts from
@@ -53,7 +53,24 @@ public static class Sink
         ArgumentNullException.ThrowIfNull(seed);
         ArgumentNullException.ThrowIfNull(step);
 
-        return new Pull.ChunkSink<T>(_ => new FoldRun<T>(seed(), step));
+        return Fold(seed, step, state => state, release: null);
+    }
+
+    /// <summary>
+    /// A sink that folds the bytes of a read into a state of its own, such as a hash, and gives a value of the
+    /// final state: a run starts from <paramref name="seed"/>, applies <paramref name="step"/> to each chunk in
+    /// order, gives <paramref name="result"/> of the state when the read ends, and passes the state to
+    /// <paramref name="release"/> when it ends by any path, also when it is abandoned.
+    /// </summary>
+    /// <typeparam name="TState">The type of the state.</typeparam>
+    /// <typeparam name="T">The type of the value.</typeparam>
+    /// <param name="seed">Gives a new state on every call.</param>
+    /// <param name="step">Gives the state after some bytes. A throw fails the run.</param>
+    /// <param name="result">Gives the value of the final state.</param>
+    /// <param name="release">Releases a state, or nothing to release.</param>
+    internal static Sink<T> Fold<TState, T>(Func<TState> seed, Fold<TState> step, Func<TState, T> result, Action<TState>? release)
+    {
+        return new Pull.ChunkSink<T>(_ => new FoldRun<TState, T>(seed(), step, result, release));
     }
 
     /// <summary>
@@ -96,7 +113,7 @@ public static class Sink
         return new Pull.ChunkSink<(A, B)>(cancellationToken => new ZipRun<A, B>(first, second, cancellationToken));
     }
 
-    private sealed class FoldRun<T>(T state, Fold<T> step) : Pull.SinkRun<T>
+    private sealed class FoldRun<TState, T>(TState state, Fold<TState> step, Func<TState, T> result, Action<TState>? release) : Pull.SinkRun<T>
     {
         public override ValueTask<bool> Offer(ReadOnlyMemory<byte> chunk)
         {
@@ -104,9 +121,13 @@ public static class Sink
             return ValueTask.FromResult(true);
         }
 
-        public override ValueTask<Result<T>> Complete() => ValueTask.FromResult(Result.Success(state));
+        public override ValueTask<Result<T>> Complete() => ValueTask.FromResult(Result.Success(result(state)));
 
-        public override ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public override ValueTask DisposeAsync()
+        {
+            release?.Invoke(state);
+            return ValueTask.CompletedTask;
+        }
     }
 
     /// <summary>The runs of both sinks, opened at the first chunk so that this run can dispose the one that opened when the other does not.</summary>

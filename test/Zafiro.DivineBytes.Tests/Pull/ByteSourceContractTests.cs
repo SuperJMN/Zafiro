@@ -1,5 +1,7 @@
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
+using System.Reactive;
 using System.Text;
 using CSharpFunctionalExtensions;
 
@@ -75,6 +77,17 @@ public class ByteSourceContractTests
         new("Retry with a length", 1, true, probe => LengthSource(probe).Retry(2), OpensOfAFailingRead: 3),
         new("Through the pipes of the operators", 1, false, probe => StreamSource(probe).Through(
             Pipe.Skip(0).Then(Pipe.Take(long.MaxValue)).Then(Pipe.Rechunk(Probe.ChunkSize)).Then(Pipe.Timeout(Guard)))),
+        new("Compressed, then decoded", 1, false, probe => StreamSource(probe).Compressed().Through(
+            Pipe.Decode(input => new DeflateStream(input, CompressionMode.Decompress), Probe.ChunkSize))),
+        new("Through GZip, then decoded", 1, false, probe => StreamSource(probe).Through(
+            Pipe.GZip().Then(Pipe.Decode(input => new GZipStream(input, CompressionMode.Decompress), Probe.ChunkSize)))),
+        new("Sha256 passing through", 1, false, probe => StreamSource(probe).Sha256(out _)),
+        new("Crc32 passing through", 1, false, probe => StreamSource(probe).Crc32(out _)),
+        new("Count passing through", 1, false, probe => StreamSource(probe).Count(out _)),
+        new("Count passing through with a length", 1, true, probe => LengthSource(probe).Count(out _)),
+        new("Progress", 1, false, probe => StreamSource(probe).Progress(Observer.Create<long>(_ => { }))),
+        new("Progress to an observable", 1, false, probe => StreamSource(probe).Progress(out _)),
+        new("Progress with a length", 1, true, probe => LengthSource(probe).Progress(out _)),
     ];
 
     private static FailingSource[] AllSourcesThatFail =>
@@ -116,6 +129,15 @@ public class ByteSourceContractTests
         new("Finally whose action throws", 1, probe => StreamSource(probe).Finally(new Action(() => throw new IOException(Probe.Failure)))),
         new("Timeout of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Timeout(Guard)),
         new("Retry of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Retry(2)),
+        new("Compressed of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Compressed()),
+        new("Through a decoder of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Through(Pipe.Inflate())),
+        new("Through a decoder that cannot be created", 0, probe => StreamSource(probe).Through(Pipe.Decode(_ => throw new IOException(Probe.Failure)))),
+        new("Through a decoder that fails", 1, probe => StreamSource(probe).Through(Pipe.Decode(input => new FailingDecoder(input)))),
+        new("Sha256 passing through a source that fails", 0, probe => ByteSource.Failed(Probe.Failure).Sha256(out _)),
+        new("Crc32 passing through a source that fails", 0, probe => ByteSource.Failed(Probe.Failure).Crc32(out _)),
+        new("Count passing through a source that fails", 0, probe => ByteSource.Failed(Probe.Failure).Count(out _)),
+        new("Progress of a source that fails", 0, probe => ByteSource.Failed(Probe.Failure).Progress(out _)),
+        new("Progress whose observer throws", 1, probe => StreamSource(probe).Progress(Observer.Create<long>(_ => throw new IOException(Probe.Failure)))),
     ];
 
     [Theory]
@@ -393,6 +415,16 @@ public class ByteSourceContractTests
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
             return ValueTask.FromException(new IOException(Probe.Failure));
+        }
+    }
+
+    /// <summary>A decoder that reads its input once and then fails with <see cref="Probe.Failure"/>.</summary>
+    private sealed class FailingDecoder(Stream input) : MemoryStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await input.ReadAsync(buffer, cancellationToken);
+            throw new IOException(Probe.Failure);
         }
     }
 

@@ -39,8 +39,10 @@ Result<IByteSource> download = await ByteSourceUriFactoryMethods.FromUri(new Uri
 
 Prefer the factories that take a `Func<Stream>` or `Func<Task<Stream>>`
 (`FromStreamFactory`, `FromAsyncStreamFactory`): they open a fresh stream for
-each subscription. `FromStream(stream)` wraps a single stream and disposes it
-when the first read ends, so it can only be read once.
+each subscription. `FromStream(stream)` is obsolete: it wraps a single stream
+and disposes it when the first read ends, so a second read fails with an error
+that says the source is single-use, and its `Length` is empty from the first
+read on.
 
 ## Read and write
 

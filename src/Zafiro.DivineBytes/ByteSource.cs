@@ -173,13 +173,15 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// <remarks>
     /// This source does not meet the contract of <see cref="IByteSource"/>, because a stream that is already
     /// open can be read only once: the first subscription reads <paramref name="stream"/> from its current
-    /// position and disposes it, and a later subscription fails. The stream is not disposed if the source is
-    /// never subscribed. Do not hand such a source to code that may read it more than once, such as code that
-    /// measures or hashes a source before writing it.
+    /// position and disposes it, and every later subscription fails with an <see cref="InvalidOperationException"/>
+    /// that says the source is single-use. <see cref="IByteSource.Length"/> is empty from the first subscription
+    /// on. The stream is not disposed if the source is never subscribed. Do not hand such a source to code that
+    /// may read it more than once, such as code that measures or hashes a source before writing it.
     /// </remarks>
     /// <param name="stream">An existing Stream instance. The source disposes it after its first subscription.</param>
     /// <param name="bufferSize">Size of each emitted chunk.</param>
     /// <returns>An IByteSource that can be subscribed once.</returns>
+    [Obsolete(SingleUseStreamSource.Obsolete)]
     public static IByteSource FromStream(
         Stream stream,
         int bufferSize = DefaultBufferSize)
@@ -189,13 +191,14 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
             throw new ArgumentNullException(nameof(stream));
         }
 
-        return new ByteSource(stream.ToObservable(bufferSize), GetRemainingLength(stream));
+        return new SingleUseStreamSource(stream, GetRemainingLength(stream), bufferSize);
     }
 
     /// <inheritdoc cref="FromStream(Stream, int)" />
     /// <param name="stream">An existing Stream instance. The source disposes it after its first subscription.</param>
     /// <param name="length">The number of bytes left in the stream, when it is known.</param>
     /// <param name="bufferSize">Size of each emitted chunk.</param>
+    [Obsolete(SingleUseStreamSource.Obsolete)]
     public static IByteSource FromStream(
         Stream stream,
         Maybe<long> length,
@@ -206,7 +209,7 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
             throw new ArgumentNullException(nameof(stream));
         }
 
-        return new ByteSource(stream.ToObservable(bufferSize), length);
+        return new SingleUseStreamSource(stream, length, bufferSize);
     }
 
     /// <summary>
@@ -386,5 +389,30 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
         }
 
         return Math.Max(0, stream.Length - stream.Position);
+    }
+
+    /// <summary>The source of <see cref="FromStream(Stream, int)"/>: it reads its stream at its first subscription only.</summary>
+    private sealed class SingleUseStreamSource : IByteSource
+    {
+        public const string Obsolete = "A source over one Stream can be read only once. Use FromStreamFactory or FromAsyncStreamFactory, which open a new stream for every read.";
+
+        private const string AlreadyRead = "This source is single-use: it was built by ByteSource.FromStream over one Stream, which it has already read. Build it with ByteSource.FromStreamFactory or ByteSource.FromAsyncStreamFactory to read it more than once.";
+
+        private readonly Maybe<long> length;
+        private int subscribed;
+
+        public SingleUseStreamSource(Stream stream, Maybe<long> length, int bufferSize)
+        {
+            this.length = length;
+            Bytes = Observable.Defer(() => Interlocked.Exchange(ref subscribed, 1) == 0
+                ? stream.ToObservable(bufferSize)
+                : Observable.Throw<byte[]>(new InvalidOperationException(AlreadyRead)));
+        }
+
+        public IObservable<byte[]> Bytes { get; }
+
+        public Maybe<long> Length => Volatile.Read(ref subscribed) == 0 ? length : Maybe<long>.None;
+
+        public IDisposable Subscribe(IObserver<byte[]> observer) => Bytes.Subscribe(observer);
     }
 }

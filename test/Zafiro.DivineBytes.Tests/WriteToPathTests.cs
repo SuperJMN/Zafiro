@@ -121,6 +121,51 @@ public class WriteToPathTests : IDisposable
         Assert.Equal([parent], Directory.GetFileSystemEntries(directory));
     }
 
+    [Fact]
+    public async Task A_write_in_flight_keeps_its_temporary_file_in_the_given_directory()
+    {
+        var path = InDirectory(global::System.IO.Path.Combine("keys", "out.bin"));
+        var staging = InDirectory("staging");
+        var (source, waits) = WaitsAfterThreeBytes();
+        using var cancellation = new CancellationTokenSource();
+
+        var writing = source.WriteTo(path, staging, cancellationToken: cancellation.Token);
+        await waits.WaitAsync(Guard);
+        var inFlight = Directory.GetFiles(directory, "*", SearchOption.AllDirectories);
+        cancellation.Cancel();
+        await writing.WaitAsync(Guard);
+
+        Assert.Equal(staging, global::System.IO.Path.GetDirectoryName(Assert.Single(inFlight)));
+    }
+
+    [Fact]
+    public async Task A_write_with_a_temporary_directory_replaces_the_destination_and_leaves_that_directory_empty()
+    {
+        var path = InDirectory("out.bin");
+        var staging = InDirectory("staging");
+        await File.WriteAllBytesAsync(path, Previous);
+
+        var result = await ByteSource.FromBytes([1, 2, 3]).WriteTo(path, staging).WaitAsync(Guard);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal([1, 2, 3], await File.ReadAllBytesAsync(path));
+        Assert.Empty(Directory.GetFileSystemEntries(staging));
+    }
+
+    [Fact]
+    public async Task A_failed_write_with_a_temporary_directory_keeps_the_destination_and_leaves_that_directory_empty()
+    {
+        var path = InDirectory("out.bin");
+        var staging = InDirectory("staging");
+        await File.WriteAllBytesAsync(path, Previous);
+
+        var result = await FailsAfterThreeBytes().WriteTo(path, staging).WaitAsync(Guard);
+
+        Assert.True(result.IsFailure);
+        Assert.Equal(Previous, await File.ReadAllBytesAsync(path));
+        Assert.Empty(Directory.GetFileSystemEntries(staging));
+    }
+
     public void Dispose() => Directory.Delete(directory, recursive: true);
 
     private string InDirectory(string relative) => global::System.IO.Path.Combine(directory, relative);

@@ -35,17 +35,10 @@ public sealed class LocalUserStorage : IUserStorage
 
     public async Task<Result> Save(Path key, IByteSource content, CancellationToken cancellationToken = default)
     {
-        // The content is written in the staging directory, which List skips, and moved to the key only once whole.
-        // The staging directory is inside the root, so the move stays on one volume and replaces the key at once.
+        // The write keeps its temporary file in the staging directory, which List skips. That directory is inside the
+        // root, so the final move stays on one volume and replaces the key at once.
         return await UserStoragePath.ValidateFileKey(key)
-            .Bind(async () =>
-            {
-                var staged = global::System.IO.Path.Combine(stagingDirectory, global::System.IO.Path.GetRandomFileName());
-                var saved = await content.WriteTo(staged, cancellationToken: cancellationToken)
-                    .Bind(() => Result.Try(() => MoveIntoPlace(staged, GetFilePath(key))));
-
-                return saved.IsSuccess ? saved : Discard(staged, saved);
-            });
+            .Bind(() => content.WriteTo(GetFilePath(key), stagingDirectory, cancellationToken: cancellationToken));
     }
 
     public async Task<Result<Maybe<IByteSource>>> Load(Path key, CancellationToken cancellationToken = default)
@@ -105,25 +98,6 @@ public sealed class LocalUserStorage : IUserStorage
                     .OrderBy(source => source.Key.Value, StringComparer.Ordinal)
                     .ToArray();
             })));
-    }
-
-    private static void MoveIntoPlace(string staged, string path)
-    {
-        var directory = global::System.IO.Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        File.Move(staged, path, overwrite: true);
-    }
-
-    private static Result Discard(string staged, Result failure)
-    {
-        var removed = Result.Try(() => File.Delete(staged));
-        return removed.IsSuccess
-            ? failure
-            : Result.Failure($"{failure.Error} (the staged file {staged} could not be deleted: {removed.Error})");
     }
 
     private bool IsStaged(string file)

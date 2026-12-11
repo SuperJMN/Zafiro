@@ -45,12 +45,19 @@ internal static class UserStoragePath
                 : Result.Failure("Storage key cannot be empty.");
         }
 
-        if (fragments[0] == ReservedSegment)
+        if (IsReserved(fragments[0]))
         {
             return Result.Failure($"Storage key '{path}' is under '{ReservedSegment}', which is reserved for the storage's writes in flight.");
         }
 
         return fragments.Select(ValidateFragment).Combine();
+    }
+
+    // Windows and macOS name the staging directory with any letter case too, and Windows drops trailing dots and
+    // spaces, so every such spelling is reserved: only the storage creates that directory, with its own spelling.
+    private static bool IsReserved(string fragment)
+    {
+        return string.Equals(fragment.TrimEnd('.', ' '), ReservedSegment, StringComparison.OrdinalIgnoreCase);
     }
 
     private static Result ValidateFragment(string fragment)

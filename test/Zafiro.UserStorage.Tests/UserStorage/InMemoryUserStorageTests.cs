@@ -12,6 +12,7 @@ public class InMemoryUserStorageTests
         var saved = await storage.Save(".userstorage-staging/document", ByteSource.FromString("content"));
 
         Assert.True(saved.IsFailure);
+        Assert.Contains("'.userstorage-staging/document'", saved.Error);
     }
 
     [Fact]

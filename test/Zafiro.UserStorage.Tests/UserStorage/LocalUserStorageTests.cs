@@ -100,6 +100,8 @@ public class LocalUserStorageTests : IDisposable
     [Theory]
     [InlineData(".userstorage-staging")]
     [InlineData(".userstorage-staging/document")]
+    [InlineData(".UserStorage-Staging/document")]
+    [InlineData(".userstorage-staging. /document")]
     public async Task A_key_under_the_staging_directory_fails_naming_it(string key)
     {
         var storage = LocalUserStorage.ForDirectory(root);

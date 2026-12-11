@@ -75,6 +75,7 @@ static readonly Pipe GZip = Pipe.GZip();
 IByteSource compressed = source.Through(GZip);                          // a source: nothing is read yet
 Result<long> size = await compressed.Run(Sink.Count, ct);               // one read
 Result<(long, long)> sizes = await source.Run(Sink.Count.Zip(GZip.Into(Sink.Count)), ct);   // one read feeds both sinks
+Result<(long, byte[])> both = await source.Broadcast(Sink.Count, Sink.Sha256, ct);   // the same: the slowest sink sets the pace
 IByteSource hashed = compressed.Tee(Sink.Sha256, out Task<Result<byte[]>> hash);  // the bytes go on, and the sink sees them
 IByteSource restored = compressed.Through(Pipe.GUnzip());               // the original bytes again
 ```
@@ -94,8 +95,9 @@ stopped early.
 
 The pipes of the library count bytes, not chunks: `Pipe.Take(bytes)` gives the
 first bytes, `Pipe.Skip(bytes)` drops them, `Pipe.Rechunk(size)` gives chunks of
-exactly `size` bytes (the last one shorter), and `Pipe.Timeout(perChunk)` fails a
-read whose next chunk takes longer. Over a source built on `Chunks` (`FromChunks`,
+exactly `size` bytes (the last one shorter), `Pipe.Throttle(bytesPerSecond)` passes
+them on no faster than a rate, and `Pipe.Timeout(perChunk)` fails a read whose
+next chunk takes longer. Over a source built on `Chunks` (`FromChunks`,
 `FromWriter`, and `Defer` or `Using` over one of them), `Take` releases the source without reading
 further and `Timeout` fails once the source is released; over the other
 factories, which are still built on `Bytes`, the release comes later.

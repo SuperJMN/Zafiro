@@ -49,11 +49,12 @@ public class BroadcastTests
 
         var broadcast = StreamSource(probe).Broadcast(Pipelines.Collect, Sink.To(gate), Pipelines.Reader, cancellation.Token);
         await gate.Waiting.WaitAsync(Guard);
-        var reads = probe.Reads;
+        var readsWhenStalled = probe.Reads;
         cancellation.Cancel();
         var result = await broadcast.WaitAsync(Guard);
 
-        Assert.InRange(reads, 1, 2);
+        Assert.InRange(readsWhenStalled, 1, 2);
+        Assert.InRange(probe.Reads, 1, 2);
         Assert.True(result.IsFailure);
         Assert.Equal(1, probe.Released);
     }

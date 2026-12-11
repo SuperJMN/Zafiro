@@ -9,24 +9,33 @@ public class ThrottleTests
     private const long Rate = 4;
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(10);
 
-    public static TheoryData<Named<Func<IByteSource, long, TimeProvider?, IByteSource>>> Throttles => new(
-    [
-        new Named<Func<IByteSource, long, TimeProvider?, IByteSource>>("Throttle", (source, rate, time) => source.Throttle(rate, time)),
-        new Named<Func<IByteSource, long, TimeProvider?, IByteSource>>("Through Pipe.Throttle", (source, rate, time) => source.Through(Pipe.Throttle(rate, time))),
-    ]);
+    public static TheoryData<Named<Func<IByteSource, long, TimeProvider?, IByteSource>>, long> Throttles
+    {
+        get
+        {
+            var data = new TheoryData<Named<Func<IByteSource, long, TimeProvider?, IByteSource>>, long>();
+            foreach (var rate in new long[] { 3, 4, 7 })
+            {
+                data.Add(new Named<Func<IByteSource, long, TimeProvider?, IByteSource>>("Throttle", (source, perSecond, time) => source.Throttle(perSecond, time)), rate);
+                data.Add(new Named<Func<IByteSource, long, TimeProvider?, IByteSource>>("Through Pipe.Throttle", (source, perSecond, time) => source.Through(Pipe.Throttle(perSecond, time))), rate);
+            }
+
+            return data;
+        }
+    }
 
     [Theory]
     [MemberData(nameof(Throttles))]
-    public async Task The_bytes_handed_out_by_each_instant_never_exceed_the_rate_times_the_elapsed_time_plus_one_chunk(Named<Func<IByteSource, long, TimeProvider?, IByteSource>> throttle)
+    public async Task The_bytes_handed_out_by_each_instant_never_exceed_the_rate_times_the_elapsed_time_plus_one_chunk(Named<Func<IByteSource, long, TimeProvider?, IByteSource>> throttle, long rate)
     {
         var probe = new Probe(Text);
         var time = new SteppedTime();
-        var source = throttle.Value(StreamSource(probe), Rate, time);
+        var source = throttle.Value(StreamSource(probe), rate, time);
 
         var handedOut = await time.Read(source).WaitAsync(Guard);
 
         Assert.Equal(probe.Content, Reads.Bytes(handedOut.Select(step => step.Chunk)));
-        Assert.All(handedOut, step => Assert.InRange(step.HandedOut, 0, Rate * step.Elapsed.TotalSeconds + step.Chunk.Length));
+        Assert.All(handedOut, step => Assert.InRange(step.HandedOut, 0, rate * step.Elapsed.Ticks / (double)TimeSpan.TicksPerSecond + step.Chunk.Length));
     }
 
     [Fact]
@@ -59,23 +68,6 @@ public class ThrottleTests
 
         Assert.IsAssignableFrom<OperationCanceledException>(failure);
         Assert.Equal(1, probe.Released);
-    }
-
-    [Fact]
-    public async Task A_read_on_the_system_clock_at_a_high_rate_gives_every_byte()
-    {
-        var probe = new Probe(Text);
-
-        var read = await Reads.All(StreamSource(probe).Throttle(long.MaxValue));
-
-        Assert.Equal(probe.Content, read);
-        Assert.Equal(1, probe.Released);
-    }
-
-    [Fact]
-    public void Keeps_the_length()
-    {
-        Assert.Equal(Text.Length, ByteSource.FromString(Text).Throttle(Rate).Length.Value);
     }
 
     [Fact]

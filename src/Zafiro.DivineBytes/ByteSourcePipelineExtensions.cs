@@ -72,8 +72,6 @@ public static class ByteSourcePipelineExtensions
     /// <param name="cancellationToken">Cancels the read.</param>
     public static Task<Result<(A, B)>> Broadcast<A, B>(this IByteSource source, Sink<A> first, Sink<B> second, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(source);
-
         return source.Run(first.Zip(second), cancellationToken);
     }
 
@@ -90,10 +88,9 @@ public static class ByteSourcePipelineExtensions
     /// <param name="second">The sink that is offered each chunk second.</param>
     /// <param name="third">The sink that is offered each chunk last.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
-    public static async Task<Result<(A, B, C)>> Broadcast<A, B, C>(this IByteSource source, Sink<A> first, Sink<B> second, Sink<C> third, CancellationToken cancellationToken = default)
+    public static Task<Result<(A, B, C)>> Broadcast<A, B, C>(this IByteSource source, Sink<A> first, Sink<B> second, Sink<C> third, CancellationToken cancellationToken = default)
     {
-        var all = await source.Broadcast(first.Zip(second), third, cancellationToken).ConfigureAwait(false);
-        return all.Map(values => (values.Item1.Item1, values.Item1.Item2, values.Item2));
+        return source.Broadcast(first.Zip(second), third, cancellationToken).Map(values => (values.Item1.Item1, values.Item1.Item2, values.Item2));
     }
 
     /// <summary>

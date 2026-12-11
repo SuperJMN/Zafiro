@@ -4,14 +4,22 @@ namespace Zafiro.DivineBytes.Pull.Tests;
 
 /// <summary>
 /// A clock on which every wait that has an end is over at once: a timer it creates, or changes, to fire after any
-/// finite time fires now. A timer that never fires stays so. It keeps the finite waits it was asked for.
+/// finite time fires now, and the clock moves on by that time, so it shows the wait as over. A timer that never
+/// fires stays so. It keeps the finite waits it was asked for.
 /// </summary>
 internal sealed class InstantTime : TimeProvider
 {
     private readonly ConcurrentQueue<TimeSpan> waits = new();
+    private long skipped;
 
     /// <summary>The finite times its timers were asked to wait, in order.</summary>
     public IReadOnlyCollection<TimeSpan> Waits => waits.ToArray();
+
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+    public override long GetTimestamp() => System.GetUtcNow().Ticks + Interlocked.Read(ref skipped);
+
+    public override DateTimeOffset GetUtcNow() => System.GetUtcNow().AddTicks(Interlocked.Read(ref skipped));
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
@@ -26,6 +34,7 @@ internal sealed class InstantTime : TimeProvider
         }
 
         waits.Enqueue(dueTime);
+        Interlocked.Add(ref skipped, dueTime.Ticks);
         return TimeSpan.Zero;
     }
 

@@ -33,11 +33,12 @@ namespace Zafiro.DivineBytes
             {
                 while (true)
                 {
-                    // The bytes handed out are due at the rate; the wait is measured once and trusted to the timer.
+                    // The bytes handed out are due at the rate. The clock is asked again after each wait, since a timer
+                    // measures whole milliseconds and may fire before the clock shows the time it was given.
                     var due = TimeSpan.FromTicks((long)Int128.Min(long.MaxValue, ((Int128)given * TimeSpan.TicksPerSecond + bytesPerSecond - 1) / bytesPerSecond));
-                    for (var wait = due - time.GetElapsedTime(start); wait > TimeSpan.Zero; wait -= LongestWait)
+                    for (var wait = due - time.GetElapsedTime(start); wait > TimeSpan.Zero; wait = due - time.GetElapsedTime(start))
                     {
-                        await Task.Delay(wait < LongestWait ? wait : LongestWait, time, cancellationToken).ConfigureAwait(false);
+                        await Task.Delay(WholeMilliseconds(wait), time, cancellationToken).ConfigureAwait(false);
                     }
 
                     if (!await chunks.MoveNextAsync().ConfigureAwait(false))
@@ -53,6 +54,14 @@ namespace Zafiro.DivineBytes
             {
                 await chunks.DisposeAsync().ConfigureAwait(false);
             }
+        }
+
+        /// <summary>A positive wait rounded up to whole milliseconds, which a timer does not cut short, and at most <see cref="LongestWait"/>.</summary>
+        private static TimeSpan WholeMilliseconds(TimeSpan wait)
+        {
+            return wait >= LongestWait
+                ? LongestWait
+                : TimeSpan.FromTicks((wait.Ticks + TimeSpan.TicksPerMillisecond - 1) / TimeSpan.TicksPerMillisecond * TimeSpan.TicksPerMillisecond);
         }
     }
 }

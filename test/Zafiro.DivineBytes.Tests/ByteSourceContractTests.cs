@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http;
 using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
 using System.Text;
@@ -48,6 +50,8 @@ public class ByteSourceContractTests
             () => Task.FromResult(Result.Success(probe.OpenLease())),
             lease => lease.Content,
             Maybe.From(probe.Content.LongLength))),
+        new("HttpUriContentProvider", 1, false, probe => new HttpUriContentProvider(new HttpClient(new Server(probe)))
+            .GetByteSourceAsync(new Uri("http://example.com/content")).GetAwaiter().GetResult().Value),
     ];
 
     [Theory]
@@ -277,6 +281,9 @@ public class ByteSourceContractTests
 
         public Stream OpenStream(Range range) => new ContentStream(Content[range], failsAfterTheFirstChunk, Open());
 
+        /// <summary>Opens the content as a network delivers it: a read returns at most <see cref="ChunkSize"/> bytes.</summary>
+        public Stream OpenPackets() => new ContentStream(Content, failsAfterTheFirstChunk, Open(), ChunkSize);
+
         public Lease OpenLease()
         {
             var content = ByteSource.FromStreamFactory(() => new ContentStream(Content, failsAfterTheFirstChunk, () => { }), ChunkSize);
@@ -312,7 +319,16 @@ public class ByteSourceContractTests
         public void Dispose() => release();
     }
 
-    private sealed class ContentStream(byte[] content, bool failsAfterTheFirstChunk, Action release) : MemoryStream(content, writable: false)
+    /// <summary>An HTTP server that answers every request with the content of the probe.</summary>
+    private sealed class Server(Probe probe) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(probe.OpenPackets()) });
+        }
+    }
+
+    private sealed class ContentStream(byte[] content, bool failsAfterTheFirstChunk, Action release, int packetSize = int.MaxValue) : MemoryStream(content, writable: false)
     {
         private int reads;
 
@@ -321,7 +337,7 @@ public class ByteSourceContractTests
             reads++;
             return failsAfterTheFirstChunk && reads > 1
                 ? ValueTask.FromException<int>(new IOException(Probe.Failure))
-                : base.ReadAsync(buffer, cancellationToken);
+                : base.ReadAsync(buffer[..Math.Min(buffer.Length, packetSize)], cancellationToken);
         }
 
         protected override void Dispose(bool disposing)

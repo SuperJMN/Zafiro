@@ -16,6 +16,7 @@ public static class ByteSourceUriFactoryMethods
     /// <param name="uri">The URI from which to obtain the content</param>
     /// <param name="httpClient">The HttpClient to use for the download</param>
     /// <param name="cancellationToken">Cancellation token</param>
+    /// <remarks>The source is the one of <see cref="HttpUriContentProvider.GetByteSourceAsync(Uri, CancellationToken)"/>: creating it sends nothing, each read sends its own request and fails, naming the URI, when the download does.</remarks>
     /// <returns>A Result with the ByteSource if the operation is successful</returns>
     public static async Task<Result<IByteSource>> FromUri(
         Uri uri,
@@ -33,6 +34,7 @@ public static class ByteSourceUriFactoryMethods
     /// <param name="uriString">The URI string from which to obtain the content</param>
     /// <param name="httpClient">The HttpClient to use for the download</param>
     /// <param name="cancellationToken">Cancellation token</param>
+    /// <remarks>The source is the one of <see cref="HttpUriContentProvider.GetByteSourceAsync(Uri, CancellationToken)"/>: creating it sends nothing, each read sends its own request and fails, naming the URI, when the download does.</remarks>
     /// <returns>A Result with the ByteSource if the operation is successful</returns>
     public static async Task<Result<IByteSource>> FromUri(
         this string uriString,
@@ -59,40 +61,21 @@ public static class ByteSourceUriFactoryMethods
         this Uri uri,
         CancellationToken cancellationToken = default)
     {
-        try
+        return Task.FromResult(HttpByteSource.Supports(uri).Map(supported => ByteSource.FromAsyncStreamFactory(async () =>
         {
-            // Validate the URI first
-            if (uri.Scheme != "http" && uri.Scheme != "https")
+            // A client per subscription, which the stream disposes with the response.
+            var httpClient = new HttpClient();
+            try
             {
-                return Task.FromResult(Result.Failure<IByteSource>($"Unsupported URI scheme: {uri.Scheme}. Only HTTP and HTTPS are supported."));
+                var responseStream = await HttpByteSource.Open(httpClient, supported, cancellationToken).ConfigureAwait(false);
+                return (Stream)new HttpClientOwningStream(responseStream, httpClient);
             }
-
-            // Create the ByteSource using Zafiro's HttpResponseMessageStream
-            var byteSource = ByteSource.FromAsyncStreamFactory(async () =>
+            catch
             {
-                var httpClient = new HttpClient();
-                try
-                {
-                    var response = await httpClient.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-                    response.EnsureSuccessStatusCode();
-
-                    // Create a wrapper that disposes both the HttpClient and the HttpResponseMessage
-                    var responseStream = await HttpResponseMessageStream.Create(response);
-                    return new HttpClientOwningStream(responseStream, httpClient);
-                }
-                catch
-                {
-                    httpClient.Dispose();
-                    throw;
-                }
-            });
-
-            return Task.FromResult(Result.Success(byteSource));
-        }
-        catch (Exception ex)
-        {
-            return Task.FromResult(Result.Failure<IByteSource>($"Error creating ByteSource from {uri}: {ex.Message}"));
-        }
+                httpClient.Dispose();
+                throw;
+            }
+        })));
     }
 
     /// <summary>

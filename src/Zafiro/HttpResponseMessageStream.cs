@@ -1,5 +1,7 @@
-﻿using System.IO;
+﻿using System;
+using System.IO;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Zafiro;
@@ -48,6 +50,16 @@ public class HttpResponseMessageStream : Stream
     public override int Read(byte[] buffer, int offset, int count)
     {
         return inner.Read(buffer, offset, count);
+    }
+
+    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+    {
+        return inner.ReadAsync(buffer, offset, count, cancellationToken);
+    }
+
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        return inner.ReadAsync(buffer, cancellationToken);
     }
 
     public override long Seek(long offset, SeekOrigin origin)

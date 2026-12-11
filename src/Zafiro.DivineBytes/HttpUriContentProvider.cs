@@ -30,49 +30,25 @@ public class HttpUriContentProvider : IUriContentProvider, IDisposable
         ownsHttpClient = true;
     }
 
-    public async Task<Result<IByteSource>> GetByteSourceAsync(Uri uri, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Creates a source over the content of an HTTP or HTTPS URI. Creating it sends nothing: each subscription
+    /// sends its own request with this provider's <see cref="HttpClient"/> and streams the response body, as the
+    /// contract of <see cref="IByteSource"/> says.
+    /// </summary>
+    /// <remarks>
+    /// A network error or a status that is not a success fails the read (<c>OnError</c> of the subscription, a
+    /// failed <c>Result</c> of <c>ReadAll</c> or <c>WriteTo</c>) with a message that names the URI. Cancelling the
+    /// token of the read, or disposing its subscription, cancels the request in flight, and the response is disposed
+    /// when the subscription completes, fails or is disposed. <see cref="IByteSource.Length"/> is empty, since the
+    /// length is known only once a request is answered. The source reads with this provider's client: a provider
+    /// built without one disposes it with itself, after which its sources fail when they are read.
+    /// </remarks>
+    /// <param name="uri">The HTTP or HTTPS URI of the content.</param>
+    /// <param name="cancellationToken">Not used: creating the source does no I/O. Cancel a read with the token of that read.</param>
+    /// <returns>The source, or a failure when the scheme of <paramref name="uri"/> is not HTTP or HTTPS.</returns>
+    public Task<Result<IByteSource>> GetByteSourceAsync(Uri uri, CancellationToken cancellationToken = default)
     {
-        try
-        {
-            if (uri.Scheme != "http" && uri.Scheme != "https")
-            {
-                return Result.Failure<IByteSource>($"Unsupported URI scheme: {uri.Scheme}. Only HTTP and HTTPS are supported.");
-            }
-
-            var response = await httpClient.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-
-            try
-            {
-                response.EnsureSuccessStatusCode();
-                var responseStream = await HttpResponseMessageStream.Create(response);
-                var length = response.Content.Headers.ContentLength.HasValue
-                    ? Maybe.From(response.Content.Headers.ContentLength.Value)
-                    : Maybe<long>.None;
-                // #140 makes this source cold; until then it is the single-use source of FromStream.
-#pragma warning disable CS0618
-                var byteSource = ByteSource.FromStream(responseStream, length);
-#pragma warning restore CS0618
-
-                return Result.Success(byteSource);
-            }
-            catch
-            {
-                response.Dispose();
-                throw;
-            }
-        }
-        catch (HttpRequestException ex)
-        {
-            return Result.Failure<IByteSource>($"Network error downloading from {uri}: {ex.Message}");
-        }
-        catch (TaskCanceledException ex) when (ex.CancellationToken == cancellationToken)
-        {
-            return Result.Failure<IByteSource>($"Download cancelled for {uri}");
-        }
-        catch (Exception ex)
-        {
-            return Result.Failure<IByteSource>($"Unexpected error downloading from {uri}: {ex.Message}");
-        }
+        return Task.FromResult(HttpByteSource.Supports(uri).Map(supported => HttpByteSource.Create(supported, httpClient)));
     }
 
     public void Dispose()

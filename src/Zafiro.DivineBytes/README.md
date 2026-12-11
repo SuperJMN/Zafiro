@@ -33,7 +33,8 @@ IByteSource bytes = ByteSource.FromBytes(new byte[] { 1, 2, 3 });
 IByteSource file  = ByteSource.FromStreamFactory(() => File.OpenRead(path)); // opens the file on each read
 IByteSource both  = ByteSource.Concat(text, file);
 
-// From a URL, as a Result: the request itself can fail
+// From a URL: each read sends its own request and returns a failed download as its Result;
+// the Result of FromUri reports only an unsupported scheme
 Result<IByteSource> download = await ByteSourceUriFactoryMethods.FromUri(new Uri(url), httpClient);
 ```
 

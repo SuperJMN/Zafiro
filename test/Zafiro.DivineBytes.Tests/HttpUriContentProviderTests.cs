@@ -1,142 +1,182 @@
 using System.Net;
 using System.Net.Http;
-using System.Reactive.Linq;
-using System.Reactive.Threading.Tasks;
 using System.Text;
 
 namespace Zafiro.DivineBytes.Tests;
 
 public class HttpUriContentProviderTests
 {
+    private static readonly Uri Uri = new("http://example.com/resource");
+    private static readonly byte[] Payload = Encoding.UTF8.GetBytes("streaming-content");
+    private static readonly TimeSpan Guard = TimeSpan.FromSeconds(10);
+
     [Fact]
-    public async Task Uses_single_streaming_request_without_buffering()
+    public async Task Creating_a_source_sends_no_request()
     {
-        var payload = Encoding.UTF8.GetBytes("streaming-content");
-        var handler = new RecordingHandler(payload);
+        var handler = new FakeHandler(_ => Ok(Payload));
         using var client = new HttpClient(handler);
-        var provider = new HttpUriContentProvider(client);
-        var uri = new Uri("http://example.com/resource");
 
-        var result = await provider.GetByteSourceAsync(uri);
+        var fromProvider = await new HttpUriContentProvider(client).GetByteSourceAsync(Uri);
+        var fromUri = await ByteSourceUriFactoryMethods.FromUri(Uri, client);
 
-        Assert.True(result.IsSuccess);
-        Assert.Equal(1, handler.StreamRequestCount);
-        var collected = await result.Value.Bytes.SelectMany(chunk => chunk).ToArray().ToTask();
-        Assert.Equal(payload, collected);
-        Assert.Equal(1, handler.SendCount);
-        Assert.Equal(1, handler.StreamRequestCount);
+        Assert.True(fromProvider.IsSuccess);
+        Assert.True(fromUri.IsSuccess);
+        Assert.Equal(0, handler.Requests);
     }
 
     [Fact]
-    public async Task Returns_failure_message_on_network_error()
+    public async Task Each_read_sends_its_own_request_and_returns_the_same_bytes()
     {
-        var handler = new ThrowingHandler(new HttpRequestException("boom"));
+        var handler = new FakeHandler(_ => Ok(Payload));
         using var client = new HttpClient(handler);
-        var provider = new HttpUriContentProvider(client);
+        var source = (await ByteSourceUriFactoryMethods.FromUri(Uri, client)).Value;
 
-        var result = await provider.GetByteSourceAsync(new Uri("http://example.com"));
+        var first = await source.ReadAll().WaitAsync(Guard);
+        var second = await source.ReadAll().WaitAsync(Guard);
 
-        Assert.True(result.IsFailure);
-        Assert.Equal("Network error downloading from http://example.com/: boom", result.Error);
+        Assert.Equal(Payload, first.Value);
+        Assert.Equal(Payload, second.Value);
+        Assert.Equal(2, handler.Requests);
     }
 
     [Fact]
-    public async Task Cancels_download_when_token_cancelled()
+    public async Task A_network_error_fails_the_read_naming_the_uri()
     {
-        var handler = new DelayedHandler();
+        var handler = new FakeHandler(_ => Task.FromException<HttpResponseMessage>(new HttpRequestException("boom")));
         using var client = new HttpClient(handler);
-        var provider = new HttpUriContentProvider(client);
-        using var cts = new CancellationTokenSource();
+        var source = (await new HttpUriContentProvider(client).GetByteSourceAsync(Uri)).Value;
 
-        cts.Cancel();
+        var read = await source.ReadAll().WaitAsync(Guard);
 
-        var result = await provider.GetByteSourceAsync(new Uri("http://example.com/cancel"), cts.Token);
-
-        Assert.True(result.IsFailure);
-        Assert.Equal("Download cancelled for http://example.com/cancel", result.Error);
+        Assert.True(read.IsFailure);
+        Assert.Contains(Uri.ToString(), read.Error);
+        Assert.Contains("boom", read.Error);
     }
 
-    private class RecordingHandler : HttpMessageHandler
+    [Fact]
+    public async Task A_status_that_is_not_success_fails_the_read_naming_the_uri()
     {
-        private readonly byte[] payload;
+        var handler = new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        using var client = new HttpClient(handler);
+        var source = (await new HttpUriContentProvider(client).GetByteSourceAsync(Uri)).Value;
 
-        public RecordingHandler(byte[] payload)
+        var read = await source.ReadAll().WaitAsync(Guard);
+
+        Assert.True(read.IsFailure);
+        Assert.Contains(Uri.ToString(), read.Error);
+        Assert.Contains("404", read.Error);
+    }
+
+    [Theory]
+    [InlineData("ftp://example.com/file")]
+    [InlineData("file:///tmp/file")]
+    public async Task An_unsupported_scheme_fails_at_creation_without_a_request(string uri)
+    {
+        var handler = new FakeHandler(_ => Ok(Payload));
+        using var client = new HttpClient(handler);
+
+        var fromProvider = await new HttpUriContentProvider(client).GetByteSourceAsync(new Uri(uri));
+        var fromUri = await ByteSourceUriFactoryMethods.FromUri(new Uri(uri), client);
+
+        Assert.Contains("Unsupported URI scheme", fromProvider.Error);
+        Assert.Contains("Unsupported URI scheme", fromUri.Error);
+        Assert.Equal(0, handler.Requests);
+    }
+
+    [Fact]
+    public async Task Cancelling_the_read_cancels_the_request_in_flight()
+    {
+        var requestCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requestSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new FakeHandler(async cancellationToken =>
         {
-            this.payload = payload;
+            cancellationToken.Register(() => requestCancelled.TrySetResult());
+            requestSent.SetResult();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return Ok(Payload);
+        });
+        using var client = new HttpClient(handler);
+        var source = (await ByteSourceUriFactoryMethods.FromUri(Uri, client).WaitAsync(Guard)).Value;
+        using var cancellation = new CancellationTokenSource();
+
+        var read = source.ReadAll(cancellation.Token);
+        await requestSent.Task.WaitAsync(Guard);
+        cancellation.Cancel();
+
+        Assert.True((await read.WaitAsync(Guard)).IsFailure);
+        await requestCancelled.Task.WaitAsync(Guard);
+    }
+
+    [Fact]
+    public async Task Cancelling_a_write_cancels_a_read_of_a_stalled_body_and_releases_the_response()
+    {
+        var body = new StalledStream();
+        var handler = new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(body) });
+        using var client = new HttpClient(handler);
+        var source = (await ByteSourceUriFactoryMethods.FromUri(Uri, client).WaitAsync(Guard)).Value;
+        using var cancellation = new CancellationTokenSource();
+        using var destination = new MemoryStream();
+
+        var write = source.WriteTo(destination, cancellationToken: cancellation.Token);
+        await body.ReadStarted.WaitAsync(Guard);
+        cancellation.Cancel();
+
+        Assert.True((await write.WaitAsync(Guard)).IsFailure);
+        Assert.True(body.Disposed);
+    }
+
+    private static HttpResponseMessage Ok(byte[] content) => new(HttpStatusCode.OK) { Content = new ByteArrayContent(content) };
+
+    private sealed class FakeHandler(Func<CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    {
+        private int requests;
+
+        public FakeHandler(Func<CancellationToken, HttpResponseMessage> respond) : this(cancellationToken => Task.FromResult(respond(cancellationToken)))
+        {
         }
 
-        public int SendCount { get; private set; }
-
-        public int StreamRequestCount { get; private set; }
+        public int Requests => Volatile.Read(ref requests);
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            SendCount++;
-
-            var content = new RecordingHttpContent(payload, () => StreamRequestCount++);
-            var response = new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = content,
-            };
-
-            return Task.FromResult(response);
-        }
-
-        private class RecordingHttpContent : HttpContent
-        {
-            private readonly byte[] payload;
-            private readonly Action onStreamRequested;
-
-            public RecordingHttpContent(byte[] payload, Action onStreamRequested)
-            {
-                this.payload = payload;
-                this.onStreamRequested = onStreamRequested;
-            }
-
-            protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
-            {
-                onStreamRequested();
-                return stream.WriteAsync(payload, 0, payload.Length);
-            }
-
-            protected override bool TryComputeLength(out long length)
-            {
-                length = payload.Length;
-                return true;
-            }
-
-            protected override Task<Stream> CreateContentReadStreamAsync()
-            {
-                onStreamRequested();
-                return Task.FromResult<Stream>(new MemoryStream(payload, writable: false));
-            }
+            Interlocked.Increment(ref requests);
+            return respond(cancellationToken);
         }
     }
 
-    private class ThrowingHandler : HttpMessageHandler
+    /// <summary>A body whose bytes never arrive: a read waits until its token is cancelled.</summary>
+    private sealed class StalledStream : MemoryStream
     {
-        private readonly Exception exception;
+        private readonly TaskCompletionSource readStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public ThrowingHandler(Exception exception)
+        public Task ReadStarted => readStarted.Task;
+
+        public bool Disposed { get; private set; }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            this.exception = exception;
+            readStarted.TrySetResult();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
         }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         {
-            throw exception;
+            return await ReadAsync(buffer.AsMemory(offset, count), cancellationToken);
         }
-    }
 
-    private class DelayedHandler : HttpMessageHandler
-    {
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        public override int Read(byte[] buffer, int offset, int count)
         {
-            await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new ByteArrayContent(Encoding.UTF8.GetBytes("canceled")),
-            };
+            // Stream's own ReadAsync runs this, which cannot be cancelled: it waits, bounded, as a stalled network does.
+            readStarted.TrySetResult();
+            Thread.Sleep(2 * Guard);
+            return 0;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            Disposed = true;
+            base.Dispose(disposing);
         }
     }
 }

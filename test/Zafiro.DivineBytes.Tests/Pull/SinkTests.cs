@@ -184,7 +184,7 @@ public class SinkTests
     {
         var probe = new Probe(Text);
 
-        var result = await StreamSource(probe).Run(Pipelines.First(4).Into(Pipelines.Collect).Zip(Pipelines.Reader)).WaitAsync(Guard);
+        var result = await StreamSource(probe).Run(Pipe.Take(4).Into(Pipelines.Collect).Zip(Pipelines.Reader)).WaitAsync(Guard);
 
         Assert.Equal(probe.Content[..4], result.Value.Item1);
         Assert.Equal(probe.Content, result.Value.Item2);
@@ -196,7 +196,7 @@ public class SinkTests
     {
         var probe = new Probe(Text);
 
-        var result = await StreamSource(probe).Run(Pipelines.First(4).Into(Pipelines.Collect).Zip(Pipelines.First(9).Into(Pipelines.Reader))).WaitAsync(Guard);
+        var result = await StreamSource(probe).Run(Pipe.Take(4).Into(Pipelines.Collect).Zip(Pipe.Take(9).Into(Pipelines.Reader))).WaitAsync(Guard);
 
         Assert.Equal(probe.Content[..4], result.Value.Item1);
         Assert.Equal(probe.Content[..9], result.Value.Item2);

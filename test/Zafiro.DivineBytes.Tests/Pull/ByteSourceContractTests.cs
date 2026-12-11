@@ -56,6 +56,25 @@ public class ByteSourceContractTests
         new("Tee into a sink that reads", 1, false, probe => StreamSource(probe).Tee(Pipelines.Reader, out _)),
         new("Tee into a pipe into a sink", 1, false, probe => StreamSource(probe).Tee(Pipelines.Upper.Into(Pipelines.Collect), out _)),
         new("Tee with a length", 1, true, probe => ByteSource.FromStreamFactory(probe.OpenStream, probe.Content.LongLength, Probe.ChunkSize).Tee(Pipelines.Collect, out _)),
+        new("Concat", 2, false, probe => ByteSource.Concat(PartSource(probe, ..12), PartSource(probe, 12..))),
+        new("Concat with lengths", 2, true, probe => ByteSource.Concat(PartSource(probe, ..12, 12), PartSource(probe, 12.., probe.Content.LongLength - 12))),
+        new("Append", 2, false, probe => PartSource(probe, ..12).Append(PartSource(probe, 12..))),
+        new("Append with lengths", 2, true, probe => PartSource(probe, ..12, 12).Append(PartSource(probe, 12.., probe.Content.LongLength - 12))),
+        new("Take", 1, false, probe => StreamSource(probe).Append(ByteSource.FromString(" and more")).Take(probe.Content.LongLength)),
+        new("Take with a length", 1, true, probe => LengthSource(probe).Append(ByteSource.FromString(" and more")).Take(probe.Content.LongLength)),
+        new("Skip", 1, false, probe => ByteSource.FromString("ahead").Append(StreamSource(probe)).Skip(5)),
+        new("Skip with a length", 1, true, probe => ByteSource.FromString("ahead").Append(LengthSource(probe)).Skip(5)),
+        new("Rechunk", 1, false, probe => ByteSource.FromStreamFactory(probe.OpenStream, chunkSize: 3).Rechunk(Probe.ChunkSize)),
+        new("Rechunk with a length", 1, true, probe => ByteSource.FromStreamFactory(probe.OpenStream, probe.Content.LongLength, 3).Rechunk(Probe.ChunkSize)),
+        new("Finally", 1, false, probe => StreamSource(probe).Finally(() => { })),
+        new("Finally of a task", 1, false, probe => StreamSource(probe).Finally(() => ValueTask.CompletedTask)),
+        new("Finally with a length", 1, true, probe => LengthSource(probe).Finally(() => { })),
+        new("Timeout", 1, false, probe => StreamSource(probe).Timeout(Guard)),
+        new("Timeout with a length", 1, true, probe => LengthSource(probe).Timeout(Guard)),
+        new("Retry", 1, false, probe => StreamSource(probe).Retry(2), OpensOfAFailingRead: 3),
+        new("Retry with a length", 1, true, probe => LengthSource(probe).Retry(2), OpensOfAFailingRead: 3),
+        new("Through the pipes of the operators", 1, false, probe => StreamSource(probe).Through(
+            Pipe.Skip(0).Then(Pipe.Take(long.MaxValue)).Then(Pipe.Rechunk(Probe.ChunkSize)).Then(Pipe.Timeout(Guard)))),
     ];
 
     private static FailingSource[] AllSourcesThatFail =>
@@ -89,6 +108,14 @@ public class ByteSourceContractTests
         new("Through an encoder that fails", 1, probe => StreamSource(probe).Through(Pipe.Encode(_ => new FailingEncoder()))),
         new("Tee into a sink that fails", 1, probe => StreamSource(probe).Tee(Sink.Fold<int>(() => 0, (_, _) => throw new IOException(Probe.Failure)), out _)),
         new("Tee into a sink that reads and fails", 1, probe => StreamSource(probe).Tee(Sink.FromReader<int>((_, _) => Task.FromResult(Result.Failure<int>(Probe.Failure))), out _)),
+        new("Concat with a part that fails", 1, probe => ByteSource.Concat(StreamSource(probe), ByteSource.Failed(Probe.Failure))),
+        new("Append of a source that fails", 1, probe => StreamSource(probe).Append(ByteSource.Failed(Probe.Failure))),
+        new("Take of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Take(4)),
+        new("Skip of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Skip(4)),
+        new("Rechunk of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Rechunk(4)),
+        new("Finally whose action throws", 1, probe => StreamSource(probe).Finally(new Action(() => throw new IOException(Probe.Failure)))),
+        new("Timeout of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Timeout(Guard)),
+        new("Retry of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Retry(2)),
     ];
 
     [Theory]
@@ -222,8 +249,8 @@ public class ByteSourceContractTests
         var failure = await Reads.Failure(source);
 
         Assert.Contains(Probe.Failure, failure?.Message);
-        Assert.Equal(1, probe.Opened);
-        Assert.Equal(1, probe.Released);
+        Assert.Equal(factory.OpensOfAFailingRead, probe.Opened);
+        Assert.Equal(factory.OpensOfAFailingRead, probe.Released);
     }
 
     [Theory]
@@ -325,12 +352,17 @@ public class ByteSourceContractTests
 
     private static IByteSource StreamSource(Probe probe) => ByteSource.FromStreamFactory(probe.OpenStream, chunkSize: Probe.ChunkSize);
 
+    private static IByteSource LengthSource(Probe probe) => ByteSource.FromStreamFactory(probe.OpenStream, probe.Content.LongLength, Probe.ChunkSize);
+
+    private static IByteSource PartSource(Probe probe, Range range, Maybe<long> length = default) => ByteSource.FromStreamFactory(() => probe.OpenStream(range), length, Probe.ChunkSize);
+
     /// <summary>
     /// A pull factory, the resources one read of its source opens, whether its source has a
     /// <see cref="IByteSource.Length"/>, whether it opens them in a task, which waits until the probe lets it
-    /// open, and the text its source yields.
+    /// open, the text its source yields, and the resources one read opens when the content fails after its first
+    /// chunk every time it is read.
     /// </summary>
-    public sealed record Factory(string Name, int OpensPerRead, bool KnowsItsLength, Func<Probe, IByteSource> Create, bool OpensInATask = false, string Text = DefaultText)
+    public sealed record Factory(string Name, int OpensPerRead, bool KnowsItsLength, Func<Probe, IByteSource> Create, bool OpensInATask = false, string Text = DefaultText, int OpensOfAFailingRead = 1)
     {
         public Probe NewProbe(bool failsAfterTheFirstChunk = false, bool opensWhenLetOpen = false) => new(Text, failsAfterTheFirstChunk, opensWhenLetOpen);
 

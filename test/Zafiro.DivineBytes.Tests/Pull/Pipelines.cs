@@ -15,29 +15,11 @@ internal static class Pipelines
     /// <summary>A sink that reads a source: the bytes of one read of it.</summary>
     public static Sink<byte[]> Reader { get; } = Sink.FromReader<byte[]>(async (source, cancellationToken) => Result.Success(await Reads.All(source, cancellationToken)));
 
-    /// <summary>A pipe that ends its read of the source once it has yielded the first <paramref name="bytes"/>.</summary>
-    public static Pipe First(int bytes) => Pipe.Create(source => ByteSource.FromChunks(cancellationToken => FirstChunks(source, bytes, cancellationToken)));
-
     private static async IAsyncEnumerable<ReadOnlyMemory<byte>> UpperChunks(IByteSource source, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         await foreach (var chunk in source.Chunks.WithCancellation(cancellationToken))
         {
             yield return chunk.ToArray().Select(value => (byte)char.ToUpperInvariant((char)value)).ToArray();
-        }
-    }
-
-    private static async IAsyncEnumerable<ReadOnlyMemory<byte>> FirstChunks(IByteSource source, int bytes, [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        var left = bytes;
-        await foreach (var chunk in source.Chunks.WithCancellation(cancellationToken))
-        {
-            var taken = chunk[..Math.Min(left, chunk.Length)];
-            left -= taken.Length;
-            yield return taken;
-            if (left == 0)
-            {
-                yield break;
-            }
         }
     }
 }

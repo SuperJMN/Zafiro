@@ -15,7 +15,8 @@ public class PipeTests
     [
         new("Identity", Pipe.Identity),
         new("Upper", Pipelines.Upper),
-        new("First(10)", Pipelines.First(10)),
+        new("Take(10)", Pipe.Take(10)),
+        new("Rechunk(3)", Pipe.Rechunk(3)),
         new("GZip", GZip),
     ];
 

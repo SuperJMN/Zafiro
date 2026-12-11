@@ -82,6 +82,14 @@ own. The task of `Tee` belongs to the first read that ends: it has the value of
 the sink when that read reached the end, and a failure when it failed or
 stopped early.
 
+The pipes of the library count bytes, not chunks: `Pipe.Take(bytes)` gives the
+first bytes, `Pipe.Skip(bytes)` drops them, `Pipe.Rechunk(size)` gives chunks of
+exactly `size` bytes (the last one shorter), and `Pipe.Timeout(perChunk)` fails a
+read whose next chunk takes longer. Over a source built on `Chunks` (`FromChunks`,
+`FromWriter`, and `Defer` or `Using` over one of them), `Take` releases the source without reading
+further and `Timeout` fails once the source is released; over the other
+factories, which are still built on `Bytes`, the release comes later.
+
 Prefer the factories that take a `Func<Stream>` or `Func<Task<Stream>>`
 (`FromStreamFactory`, `FromAsyncStreamFactory`): they open a fresh stream for
 each subscription. `FromStream(stream)` is obsolete: it wraps a single stream

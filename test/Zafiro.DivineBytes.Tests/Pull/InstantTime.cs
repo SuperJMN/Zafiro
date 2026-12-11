@@ -1,0 +1,40 @@
+using System.Collections.Concurrent;
+
+namespace Zafiro.DivineBytes.Pull.Tests;
+
+/// <summary>
+/// A clock on which every wait that has an end is over at once: a timer it creates, or changes, to fire after any
+/// finite time fires now. A timer that never fires stays so. It keeps the finite waits it was asked for.
+/// </summary>
+internal sealed class InstantTime : TimeProvider
+{
+    private readonly ConcurrentQueue<TimeSpan> waits = new();
+
+    /// <summary>The finite times its timers were asked to wait, in order.</summary>
+    public IReadOnlyCollection<TimeSpan> Waits => waits.ToArray();
+
+    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+    {
+        return new Timer(this, System.CreateTimer(callback, state, Now(dueTime), period));
+    }
+
+    private TimeSpan Now(TimeSpan dueTime)
+    {
+        if (dueTime == Timeout.InfiniteTimeSpan)
+        {
+            return dueTime;
+        }
+
+        waits.Enqueue(dueTime);
+        return TimeSpan.Zero;
+    }
+
+    private sealed class Timer(InstantTime time, ITimer timer) : ITimer
+    {
+        public bool Change(TimeSpan dueTime, TimeSpan period) => timer.Change(time.Now(dueTime), period);
+
+        public void Dispose() => timer.Dispose();
+
+        public ValueTask DisposeAsync() => timer.DisposeAsync();
+    }
+}

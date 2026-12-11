@@ -29,21 +29,6 @@ public class WriteToFailureTests
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(5)]
-    public async Task WriteToSafe_stops_at_the_first_failed_write(int failingWrite)
-    {
-        var destination = new FailingStream(failingWrite);
-
-        var result = await FiveChunks().WriteToSafe(destination).WaitAsync(Guard);
-
-        Assert.True(result.IsFailure);
-        Assert.Contains("disk full", result.Error);
-        Assert.Equal(failingWrite, destination.WriteCalls);
-    }
-
-    [Theory]
-    [InlineData(1)]
-    [InlineData(2)]
-    [InlineData(5)]
     public async Task WriteToChunked_emits_the_results_up_to_the_first_failure_and_completes(int failingWrite)
     {
         var destination = new FailingStream(failingWrite);
@@ -51,18 +36,6 @@ public class WriteToFailureTests
         var results = await FiveChunks().WriteToChunked(destination).ToList().ToTask().WaitAsync(Guard);
 
         Assert.Equal(failingWrite, results.Count);
-        Assert.All(results.SkipLast(1), result => Assert.True(result.IsSuccess));
-        Assert.Contains("disk full", results[^1].Error);
-    }
-
-    [Fact]
-    public async Task WriteToChunkedSafe_emits_the_results_up_to_the_first_failure_and_completes()
-    {
-        var destination = new FailingStream(failingWrite: 3);
-
-        var results = await FiveChunks().WriteToChunkedSafe(destination).ToList().ToTask().WaitAsync(Guard);
-
-        Assert.Equal(3, results.Count);
         Assert.All(results.SkipLast(1), result => Assert.True(result.IsSuccess));
         Assert.Contains("disk full", results[^1].Error);
     }

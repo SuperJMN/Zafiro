@@ -18,7 +18,7 @@ namespace Zafiro.Reactive;
 public static class StreamMixin
 {
     /// <summary>
-    /// Writes a stream of single bytes by buffering into arrays and delegating to the array-based overload (copying by default).
+    /// Writes a stream of single bytes by buffering them into arrays and delegating to the array-based overload.
     /// </summary>
     public static IObservable<Result> WriteTo(this IObservable<byte> source, Stream output,
         CancellationToken cancellationToken = default, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = default,
@@ -34,8 +34,8 @@ int bufferSize = 1_048_576)
     }
 
     /// <summary>
-    /// Default: zero-copy, high-performance. Requires that the source does NOT mutate or reuse arrays until the write completes.
-    /// If in doubt, use <see cref=\"WriteToSafe\"/>.
+    /// Writes each chunk as it is, without copying it: the consumer owns every array the source emits, so the source
+    /// must never read or write an array again after <c>OnNext</c>.
     /// </summary>
     /// <remarks>
     /// Emits one success per chunk written. The first failure ends the sequence as its last item and disposes the
@@ -49,6 +49,7 @@ int bufferSize = 1_048_576)
     /// Safe variant: performs a per-chunk copy to prevent data corruption when the producer reuses buffers.
     /// Ends like <see cref="WriteTo(IObservable{byte[]}, Stream, TimeSpan?, IScheduler?, CancellationToken)"/>.
     /// </summary>
+    [Obsolete("Use WriteTo: the consumer owns every chunk the source emits, so no copy is needed.")]
     public static IObservable<Result> WriteToSafe(this IObservable<byte[]> source, Stream output, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = default, CancellationToken cancellationToken = default)
         => source.Write(output, chunk => chunk.ToArray(), chunkReadTimeout, scheduler, cancellationToken);
 

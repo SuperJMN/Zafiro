@@ -10,7 +10,8 @@ public static class DictionaryToContainerExtensions
     /// <remarks>
     /// A path is split on <c>/</c>, and empty segments are dropped, so <c>/a</c>, <c>a/</c> and <c>a</c> denote the
     /// same path. The build fails, naming the path, when two keys denote the same path, when a path is both a file
-    /// and a directory, when a key has no segment, or when a segment is <c>.</c> or <c>..</c>.
+    /// and a directory, when a key has no segment, or when a segment is <c>.</c> or <c>..</c>. Each directory lists
+    /// its files and its subdirectories in the order of the first key that names them.
     /// </remarks>
     /// <param name="pathContents">Pairs whose keys are file paths and whose values are the files' content</param>
     /// <param name="rootName">Name for the root directory</param>

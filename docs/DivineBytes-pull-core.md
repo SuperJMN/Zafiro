@@ -485,7 +485,7 @@ visibility (internal to public) of the internal ones.
   `Zafiro.DivineBytes.Pull` a call meant for the Rx core binds to the pull
   member. So code that needs both cores keeps each half in a type of its
   own: the pull half in a namespace under `Zafiro.DivineBytes.Pull`, the Rx
-  half in one outside it. The benchmarks of #183 are that case: the pull
+  half in one outside it. The benchmarks of #213 are that case: the pull
   scenarios of `PullVsRx` in `Zafiro.DivineBytes.Pull.Benchmarks`, the Rx
   ones in `Zafiro.DivineBytes.Benchmarks`, and the class that BenchmarkDotNet
   runs calls both by their type names. A test that compares the two cores
@@ -704,7 +704,7 @@ nothing unless the source really waits), slices instead of copies, and
 pooled buffers inside stages. Fusion stays in reserve: the library's own
 stages can lend chunks to each other and copy only where one crosses the
 public `Chunks`; it changes no signature and is built only if the
-benchmarks of #183 ask for it. The scenario expected nearest to the 10%
+benchmarks of #213 ask for it. The scenario expected nearest to the 10%
 budget of line 10 of #176 is `Concat` of 1000 sources of 4 KiB, where the
 fixed cost per read is all there is; the answer there is a hand-written
 enumerator for memory-backed sources.

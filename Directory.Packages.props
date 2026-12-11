@@ -18,6 +18,7 @@
         <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.0"/>
         <PackageVersion Include="Microsoft.Extensions.Http" Version="9.0.10"/>
         <PackageVersion Include="Microsoft.Extensions.Logging" Version="9.0.10"/>
+        <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="9.10.0"/>
         <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.0.0"/>
         <PackageVersion Include="Microsoft.Reactive.Testing" Version="6.1.0"/>
         <PackageVersion Include="Moq" Version="4.20.72"/>

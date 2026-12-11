@@ -53,6 +53,50 @@ public static class ByteSourcePipelineExtensions
     }
 
     /// <summary>
+    /// Reads <paramref name="source"/> once into two sinks and gives the values of both: it runs
+    /// <c>first.Zip(second)</c> (see <see cref="Sink.Zip{A, B}"/>). Each chunk is offered to every sink in turn,
+    /// and each is waited for, so the slowest sink sets the pace: the source is read at most one chunk past the
+    /// last chunk the slowest sink has taken. A read or a sink that fails and a cancellation are failed results,
+    /// never exceptions.
+    /// </summary>
+    /// <remarks>
+    /// The first failure ends the read and abandons the other sinks. A sink that ends early with a value stops
+    /// being offered chunks, and the read ends when every sink has. The task ends once the read has ended and
+    /// what it acquired is released, as <see cref="Run{T}"/> does.
+    /// </remarks>
+    /// <typeparam name="A">The type of the value of the first sink.</typeparam>
+    /// <typeparam name="B">The type of the value of the second sink.</typeparam>
+    /// <param name="source">The source to read.</param>
+    /// <param name="first">The sink that is offered each chunk first.</param>
+    /// <param name="second">The sink that is offered each chunk once <paramref name="first"/> has taken it.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    public static Task<Result<(A, B)>> Broadcast<A, B>(this IByteSource source, Sink<A> first, Sink<B> second, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        return source.Run(first.Zip(second), cancellationToken);
+    }
+
+    /// <summary>
+    /// Reads <paramref name="source"/> once into three sinks and gives the values of all three, as
+    /// <see cref="Broadcast{A, B}"/> does for two: each chunk is offered to <paramref name="first"/>, then
+    /// <paramref name="second"/>, then <paramref name="third"/>.
+    /// </summary>
+    /// <typeparam name="A">The type of the value of the first sink.</typeparam>
+    /// <typeparam name="B">The type of the value of the second sink.</typeparam>
+    /// <typeparam name="C">The type of the value of the third sink.</typeparam>
+    /// <param name="source">The source to read.</param>
+    /// <param name="first">The sink that is offered each chunk first.</param>
+    /// <param name="second">The sink that is offered each chunk second.</param>
+    /// <param name="third">The sink that is offered each chunk last.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    public static async Task<Result<(A, B, C)>> Broadcast<A, B, C>(this IByteSource source, Sink<A> first, Sink<B> second, Sink<C> third, CancellationToken cancellationToken = default)
+    {
+        var all = await source.Broadcast(first.Zip(second), third, cancellationToken).ConfigureAwait(false);
+        return all.Map(values => (values.Item1.Item1, values.Item1.Item2, values.Item2));
+    }
+
+    /// <summary>
     /// The same bytes, with <paramref name="sink"/> fed by the read that passes them: each chunk is offered to the
     /// sink, which is waited for, before it is yielded. The length is that of <paramref name="source"/>.
     /// </summary>

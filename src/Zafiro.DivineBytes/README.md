@@ -63,6 +63,9 @@ the destination and moves it over the destination only once the whole source is
 written: on failure or cancellation the destination is as it was before.
 `WriteTo(IFileInfo)` does the same on the `System.IO.Abstractions` file system
 the `IFileInfo` belongs to, such as a `MockFileSystem`.
+`WriteTo(path, temporaryDirectory)` keeps the temporary file in the directory
+you give instead, for a caller that keeps writes in flight apart from its own
+files; give one on the destination's volume, so the final move is a rename.
 
 For large data, process chunks as they arrive without buffering everything:
 

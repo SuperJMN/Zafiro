@@ -29,8 +29,8 @@ public class ByteSourceContractTests
         new("FromString", 0, true, probe => ByteSource.FromString(probe.Text, Encoding.UTF8, ChunkSize)),
         new("FromStreamFactory", 1, false, probe => ByteSource.FromStreamFactory(() => probe.OpenStream(), ChunkSize)),
         new("FromStreamFactory with a length", 1, true, probe => ByteSource.FromStreamFactory(() => probe.OpenStream(), Maybe.From(probe.Content.LongLength), ChunkSize)),
-        new("FromAsyncStreamFactory", 1, false, probe => ByteSource.FromAsyncStreamFactory(() => Task.FromResult(probe.OpenStream()), ChunkSize)),
-        new("FromAsyncStreamFactory with a length", 1, true, probe => ByteSource.FromAsyncStreamFactory(() => Task.FromResult(probe.OpenStream()), Maybe.From(probe.Content.LongLength), ChunkSize)),
+        new("FromAsyncStreamFactory", 1, false, probe => ByteSource.FromAsyncStreamFactory(probe.OpenStreamAsync, ChunkSize), OpensInATask: true),
+        new("FromAsyncStreamFactory with a length", 1, true, probe => ByteSource.FromAsyncStreamFactory(probe.OpenStreamAsync, Maybe.From(probe.Content.LongLength), ChunkSize), OpensInATask: true),
         new("Concat of sources in memory", 0, true, probe => ByteSource.Concat(
             ByteSource.FromBytes(probe.Content[..Half], ChunkSize),
             ByteSource.FromString(probe.Text[Half..], Encoding.UTF8, ChunkSize))),
@@ -38,21 +38,23 @@ public class ByteSourceContractTests
             ByteSource.FromStreamFactory(() => probe.OpenStream(..Half), Maybe.From((long)Half), ChunkSize),
             ByteSource.FromStreamFactory(() => probe.OpenStream(Half..), Maybe.From((long)probe.Content.Length - Half), ChunkSize))),
         new("FromDisposableAsync", 1, false, probe => ByteSource.FromDisposableAsync(
-            () => Task.FromResult(Result.Success(probe.OpenLease())),
-            lease => lease.Content)),
+            probe.OpenLeaseAsync,
+            lease => lease.Content), OpensInATask: true),
         new("FromDisposableAsync with a transform", 1, false, probe => ByteSource.FromDisposableAsync(
-            () => Task.FromResult(Result.Success(probe.OpenLease())),
-            lease => Result.Success(lease.Content))),
+            probe.OpenLeaseAsync,
+            lease => Result.Success(lease.Content)), OpensInATask: true),
         new("FromDisposableAsync with an asynchronous transform", 1, false, probe => ByteSource.FromDisposableAsync(
-            () => Task.FromResult(Result.Success(probe.OpenLease())),
-            lease => Task.FromResult(Result.Success(lease.Content)))),
+            probe.OpenLeaseAsync,
+            lease => Task.FromResult(Result.Success(lease.Content))), OpensInATask: true),
         new("FromDisposableAsync with a length", 1, true, probe => ByteSource.FromDisposableAsync(
-            () => Task.FromResult(Result.Success(probe.OpenLease())),
+            probe.OpenLeaseAsync,
             lease => lease.Content,
-            Maybe.From(probe.Content.LongLength))),
+            Maybe.From(probe.Content.LongLength)), OpensInATask: true),
         new("HttpUriContentProvider", 1, false, probe => new HttpUriContentProvider(new HttpClient(new Server(probe)))
-            .GetByteSourceAsync(new Uri("http://example.com/content")).GetAwaiter().GetResult().Value),
+            .GetByteSourceAsync(new Uri("http://example.com/content")).GetAwaiter().GetResult().Value, OpensInATask: true),
     ];
+
+    public static TheoryData<Factory> FactoriesThatOpenInATask => new(AllFactories.Where(factory => factory.OpensInATask));
 
     [Theory]
     [MemberData(nameof(FactoriesOverAResource))]
@@ -177,6 +179,44 @@ public class ByteSourceContractTests
         Assert.Equal(probe.Opened, probe.Released);
     }
 
+    [Theory]
+    [MemberData(nameof(FactoriesThatOpenInATask))]
+    public async Task A_subscription_disposed_while_the_factory_opens_releases_what_it_opens_without_reading_it(Factory factory)
+    {
+        var probe = new Probe(Text, opensWhenLetOpen: true);
+        var source = factory.Create(probe);
+        var chunksReceived = 0;
+
+        source.Bytes.Subscribe(_ => Interlocked.Increment(ref chunksReceived), _ => { }).Dispose();
+        probe.LetOpen();
+        await probe.SomethingOpened.WaitAsync(Guard);
+        await probe.EverythingOpenedIsReleased.WaitAsync(Guard);
+
+        Assert.Equal(1, probe.Opened);
+        Assert.Equal(1, probe.Released);
+        Assert.Equal(0, probe.Reads);
+        Assert.Equal(0, Volatile.Read(ref chunksReceived));
+    }
+
+    [Theory]
+    [MemberData(nameof(FactoriesThatOpenInATask))]
+    public async Task A_read_cancelled_while_the_factory_opens_fails_once_what_it_opens_is_released_without_reading_it(Factory factory)
+    {
+        var probe = new Probe(Text, opensWhenLetOpen: true);
+        var source = factory.Create(probe);
+        using var cancellation = new CancellationTokenSource();
+
+        var read = source.ReadAll(cancellation.Token);
+        var releasedWhenTheResultArrives = read.ContinueWith(_ => probe.Released, TaskContinuationOptions.ExecuteSynchronously);
+        cancellation.Cancel();
+        probe.LetOpen();
+
+        Assert.True((await read.WaitAsync(Guard)).IsFailure);
+        Assert.Equal(1, await releasedWhenTheResultArrives);
+        Assert.Equal(1, probe.Opened);
+        Assert.Equal(0, probe.Reads);
+    }
+
     // FromStream is single-use by decision (#138), so it is not one of the factories above: these tests pin
     // what it does instead.
 #pragma warning disable CS0618
@@ -232,22 +272,26 @@ public class ByteSourceContractTests
 #pragma warning restore CS0618
 
     /// <summary>
-    /// A factory of <see cref="ByteSource"/>, the resources one read of its source opens and whether its source
-    /// has a <see cref="IByteSource.Length"/>.
+    /// A factory of <see cref="ByteSource"/>, the resources one read of its source opens, whether its source
+    /// has a <see cref="IByteSource.Length"/> and whether it opens them in a task (<see cref="Probe.OpenStreamAsync"/>,
+    /// <see cref="Probe.OpenLeaseAsync"/> or the server), which waits until the probe lets it open.
     /// </summary>
-    public sealed record Factory(string Name, int OpensPerRead, bool KnowsItsLength, Func<Probe, IByteSource> Create)
+    public sealed record Factory(string Name, int OpensPerRead, bool KnowsItsLength, Func<Probe, IByteSource> Create, bool OpensInATask = false)
     {
         public override string ToString() => Name;
     }
 
-    /// <summary>The content behind a source, counting what the source opens and releases to read it.</summary>
-    public sealed class Probe(string text, bool failsAfterTheFirstChunk = false)
+    /// <summary>The content behind a source, counting what the source opens, reads and releases to read it.</summary>
+    public sealed class Probe(string text, bool failsAfterTheFirstChunk = false, bool opensWhenLetOpen = false)
     {
         public const string Failure = "the source failed";
 
         private readonly object gate = new();
         private readonly List<Task> releases = [];
+        private readonly TaskCompletionSource mayOpen = NewSignal(isSet: !opensWhenLetOpen);
+        private readonly TaskCompletionSource somethingOpened = NewSignal(isSet: false);
         private int released;
+        private int reads;
 
         public string Text => text;
 
@@ -266,6 +310,12 @@ public class ByteSourceContractTests
 
         public int Released => Volatile.Read(ref released);
 
+        /// <summary>The reads of the content's streams, also those that fail.</summary>
+        public int Reads => Volatile.Read(ref reads);
+
+        /// <summary>Ends once the first resource is opened.</summary>
+        public Task SomethingOpened => somethingOpened.Task;
+
         public Task EverythingOpenedIsReleased
         {
             get
@@ -279,16 +329,45 @@ public class ByteSourceContractTests
 
         public Stream OpenStream() => OpenStream(Range.All);
 
-        public Stream OpenStream(Range range) => new ContentStream(Content[range], failsAfterTheFirstChunk, Open());
+        public Stream OpenStream(Range range) => new ContentStream(Content[range], failsAfterTheFirstChunk, Open(), CountRead);
 
-        /// <summary>Opens the content as a network delivers it: a read returns at most <see cref="ChunkSize"/> bytes.</summary>
-        public Stream OpenPackets() => new ContentStream(Content, failsAfterTheFirstChunk, Open(), ChunkSize);
-
-        public Lease OpenLease()
+        /// <summary>Opens the content as a network delivers it, once the probe lets it open: a read returns at most <see cref="ChunkSize"/> bytes.</summary>
+        public async Task<Stream> OpenPacketsAsync()
         {
-            var content = ByteSource.FromStreamFactory(() => new ContentStream(Content, failsAfterTheFirstChunk, () => { }), ChunkSize);
+            await mayOpen.Task;
+            return new ContentStream(Content, failsAfterTheFirstChunk, Open(), CountRead, ChunkSize);
+        }
+
+        /// <summary>Opens the content once the probe lets it open.</summary>
+        public async Task<Stream> OpenStreamAsync()
+        {
+            await mayOpen.Task;
+            return OpenStream();
+        }
+
+        /// <summary>Opens a lease on the content once the probe lets it open.</summary>
+        public async Task<Result<Lease>> OpenLeaseAsync()
+        {
+            await mayOpen.Task;
+            var content = ByteSource.FromStreamFactory(() => new ContentStream(Content, failsAfterTheFirstChunk, () => { }, CountRead), ChunkSize);
             return new Lease(content, Open());
         }
+
+        /// <summary>Lets the factories of a probe built with <c>opensWhenLetOpen</c> open what they wait to open.</summary>
+        public void LetOpen() => mayOpen.SetResult();
+
+        private static TaskCompletionSource NewSignal(bool isSet)
+        {
+            var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (isSet)
+            {
+                signal.SetResult();
+            }
+
+            return signal;
+        }
+
+        private void CountRead() => Interlocked.Increment(ref reads);
 
         private Action Open()
         {
@@ -298,6 +377,8 @@ public class ByteSourceContractTests
             {
                 releases.Add(release.Task);
             }
+
+            somethingOpened.TrySetResult();
 
             // Counted before the task ends: a release can come from another thread than the one that waits for it.
             return () =>
@@ -319,21 +400,25 @@ public class ByteSourceContractTests
         public void Dispose() => release();
     }
 
-    /// <summary>An HTTP server that answers every request with the content of the probe.</summary>
+    /// <summary>
+    /// An HTTP server that answers every request with the content of the probe, once the probe lets it open,
+    /// whatever the token of the request says.
+    /// </summary>
     private sealed class Server(Probe probe) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(probe.OpenPackets()) });
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(await probe.OpenPacketsAsync()) };
         }
     }
 
-    private sealed class ContentStream(byte[] content, bool failsAfterTheFirstChunk, Action release, int packetSize = int.MaxValue) : MemoryStream(content, writable: false)
+    private sealed class ContentStream(byte[] content, bool failsAfterTheFirstChunk, Action release, Action read, int packetSize = int.MaxValue) : MemoryStream(content, writable: false)
     {
         private int reads;
 
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
+            read();
             reads++;
             return failsAfterTheFirstChunk && reads > 1
                 ? ValueTask.FromException<int>(new IOException(Probe.Failure))

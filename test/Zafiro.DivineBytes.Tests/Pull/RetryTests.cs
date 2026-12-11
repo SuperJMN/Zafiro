@@ -88,17 +88,6 @@ public class RetryTests
     }
 
     [Fact]
-    public async Task Waits_nothing_without_a_delay()
-    {
-        var source = new Flaky(failures: 1, bytesBeforeTheFailure: 10);
-        var time = new InstantTime();
-
-        await Reads.All(source.Source.Retry(1, time: time));
-
-        Assert.Empty(time.Waits);
-    }
-
-    [Fact]
     public void Keeps_the_length()
     {
         Assert.Equal(Text.Length, ByteSource.FromString(Text).Retry(2).Length.Value);

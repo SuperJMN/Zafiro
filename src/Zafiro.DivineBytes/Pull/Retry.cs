@@ -38,7 +38,7 @@ internal static partial class ByteSourceExtensions
 
                 // A new read goes on at the byte where the failed one stopped.
                 var failed = false;
-                var chunks = (given == 0 ? source : source.Skip(given)).Chunks.GetAsyncEnumerator(cancellationToken);
+                var chunks = source.Skip(given).Chunks.GetAsyncEnumerator(cancellationToken);
                 try
                 {
                     while (true)

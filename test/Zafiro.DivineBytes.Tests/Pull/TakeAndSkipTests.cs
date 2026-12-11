@@ -13,11 +13,6 @@ public class TakeAndSkipTests
         new Named<Func<IByteSource, long, IByteSource>>("Through Pipe.Take", (source, bytes) => source.Through(Pipe.Take(bytes))),
     ]);
 
-    public static TheoryData<Named<Func<IByteSource, long, IByteSource>>> Skips => new(
-    [
-        new Named<Func<IByteSource, long, IByteSource>>("Through Pipe.Skip", (source, bytes) => source.Through(Pipe.Skip(bytes))),
-    ]);
-
     [Theory]
     [InlineData(0, "", 0)]
     [InlineData(2, "ab", 1)]
@@ -83,13 +78,12 @@ public class TakeAndSkipTests
         Assert.Equal(1, probe.Released);
     }
 
-    [Theory]
-    [MemberData(nameof(Skips))]
-    public async Task Skip_through_its_pipe_gives_the_bytes_after_the_first(Named<Func<IByteSource, long, IByteSource>> skip)
+    [Fact]
+    public async Task Skip_through_its_pipe_gives_the_bytes_after_the_first()
     {
         var probe = new Probe(Text);
 
-        var rest = await Reads.All(skip.Value(Chunked(probe), 6));
+        var rest = await Reads.All(Chunked(probe).Through(Pipe.Skip(6)));
 
         Assert.Equal("ghijkl", Encoding.UTF8.GetString(rest));
     }

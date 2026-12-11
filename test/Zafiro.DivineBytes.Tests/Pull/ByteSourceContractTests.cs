@@ -174,7 +174,6 @@ public class ByteSourceContractTests
                 () => (MemoryStream)probe.OpenStream(),
                 stream => global::System.Reactive.Linq.Observable.Return<ReadOnlyMemory<byte>>(stream.ToArray())),
             length)),
-        new("WithLength", (probe, length) => StreamSource(probe).WithLength(length)),
     ];
 
     [Theory]

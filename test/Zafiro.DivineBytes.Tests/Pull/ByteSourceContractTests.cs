@@ -90,10 +90,12 @@ public class ByteSourceContractTests
         new("Finally with a length", 1, true, probe => LengthSource(probe).Finally(() => { })),
         new("Timeout", 1, false, probe => StreamSource(probe).Timeout(Guard)),
         new("Timeout with a length", 1, true, probe => LengthSource(probe).Timeout(Guard)),
+        new("Throttle", 1, false, probe => StreamSource(probe).Throttle(1, new InstantTime())),
+        new("Throttle with a length", 1, true, probe => LengthSource(probe).Throttle(1, new InstantTime())),
         new("Retry", 1, false, probe => StreamSource(probe).Retry(2), OpensOfAFailingRead: 3),
         new("Retry with a length", 1, true, probe => LengthSource(probe).Retry(2), OpensOfAFailingRead: 3),
         new("Through the pipes of the operators", 1, false, probe => StreamSource(probe).Through(
-            Pipe.Skip(0).Then(Pipe.Take(long.MaxValue)).Then(Pipe.Rechunk(Probe.ChunkSize)).Then(Pipe.Timeout(Guard)))),
+            Pipe.Skip(0).Then(Pipe.Take(long.MaxValue)).Then(Pipe.Rechunk(Probe.ChunkSize)).Then(Pipe.Timeout(Guard)).Then(Pipe.Throttle(long.MaxValue)))),
         new("Compressed, then decoded", 1, false, probe => StreamSource(probe).Compressed().Through(
             Pipe.Decode(input => new DeflateStream(input, CompressionMode.Decompress), Probe.ChunkSize))),
         new("Through GZip, then decoded", 1, false, probe => StreamSource(probe).Through(
@@ -147,6 +149,7 @@ public class ByteSourceContractTests
         new("Rechunk of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Rechunk(4)),
         new("Finally whose action throws", 1, probe => StreamSource(probe).Finally(new Action(() => throw new IOException(Probe.Failure)))),
         new("Timeout of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Timeout(Guard)),
+        new("Throttle of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Throttle(1, new InstantTime())),
         new("Retry of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Retry(2)),
         new("Compressed of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Compressed()),
         new("Through a decoder of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Through(Pipe.Inflate())),

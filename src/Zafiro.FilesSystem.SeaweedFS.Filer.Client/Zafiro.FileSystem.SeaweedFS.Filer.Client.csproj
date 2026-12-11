@@ -5,6 +5,11 @@
         <Nullable>enable</Nullable>
     </PropertyGroup>
     <Import Project="..\Common.props" />
+
+    <PropertyGroup>
+        <Description>Refit-based HTTP client for the SeaweedFS Filer API with Result-based calls.</Description>
+        <PackageTags>$(PackageTags);seaweedfs;refit;http;client</PackageTags>
+    </PropertyGroup>
     <ItemGroup>
         <PackageReference Include="JetBrains.Annotations" />
         <PackageReference Include="Refit" />

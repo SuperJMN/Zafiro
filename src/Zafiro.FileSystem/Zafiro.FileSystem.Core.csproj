@@ -6,6 +6,11 @@
         <LangVersion>latest</LangVersion>
     </PropertyGroup>
     <Import Project="..\Common.props"/>
+
+    <PropertyGroup>
+        <Description>Legacy path-based file-system API of Zafiro (IZafiroFileSystem) and file comparers. New code should use Zafiro.FileSystem.Mutable.</Description>
+        <PackageTags>$(PackageTags);filesystem;io</PackageTags>
+    </PropertyGroup>
     <ItemGroup>
         <PackageReference Include="CSharpFunctionalExtensions"/>
         <PackageReference Include="JetBrains.Annotations"/>

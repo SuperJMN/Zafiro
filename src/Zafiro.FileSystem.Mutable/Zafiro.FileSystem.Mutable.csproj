@@ -7,4 +7,10 @@
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
     </PropertyGroup>
+    <Import Project="..\Common.props" />
+
+    <PropertyGroup>
+        <Description>File-system abstraction for .NET (IMutableFileSystem, IMutableDirectory, IMutableFile) with Result-based operations, change notifications and IByteSource contents.</Description>
+        <PackageTags>$(PackageTags);filesystem;io;abstraction;vfs</PackageTags>
+    </PropertyGroup>
 </Project>

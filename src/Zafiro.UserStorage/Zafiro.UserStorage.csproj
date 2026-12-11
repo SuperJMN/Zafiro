@@ -6,6 +6,11 @@
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
     <Import Project="..\Common.props"/>
+
+    <PropertyGroup>
+        <Description>Per-user storage for .NET applications: save, load and list bytes or JSON values on disk, in memory or in browser localStorage, with Result-based APIs.</Description>
+        <PackageTags>$(PackageTags);storage;settings;json;localstorage;wasm</PackageTags>
+    </PropertyGroup>
     <ItemGroup>
         <ProjectReference Include="../Zafiro/Zafiro.csproj"/>
         <ProjectReference Include="../Zafiro.DivineBytes/Zafiro.DivineBytes.csproj"/>

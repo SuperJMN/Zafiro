@@ -1,0 +1,36 @@
+# Zafiro
+
+> Zafiro is a family of .NET 8+ NuGet packages (MIT) for functional and reactive C#: failures are values (`Result`, `Maybe` from CSharpFunctionalExtensions) and asynchronous or streaming data are `Task` or `IObservable<T>` (System.Reactive). It adds lazy byte sources (`IByteSource`), a file-system abstraction (`IMutableFileSystem`), per-user storage and UI-agnostic view-model building blocks (navigation, wizards, stoppable commands, jobs) used by Zafiro.Avalonia.
+
+Rules of thumb when writing code that uses Zafiro:
+
+- Return and compose `Result`/`Maybe` (`Map`, `Bind`, `Tap`, `Ensure`, Zafiro's `Combine`) instead of throwing or catching exceptions.
+- For bytes use `IByteSource` from `Zafiro.DivineBytes`: create with `ByteSource.FromString/FromBytes/FromStreamFactory/FromAsyncStreamFactory`, consume with `ReadAll`, `ReadAllText`, `WriteTo(path or stream, cancellationToken: ct)` (pass the token by name), `ToResultSequence`, `Crc32`, `Sha256`.
+- `Zafiro.DivineBytes.Path` clashes with `System.IO.Path`: add `using Path = Zafiro.DivineBytes.Path;`.
+- For file systems code against `IMutableFileSystem`, `IMutableDirectory`, `IMutableFile` (`Zafiro.FileSystem.Mutable`); `IZafiroFileSystem` in `Zafiro.FileSystem.Core` is legacy.
+- `Zafiro.Commands.Command` runs OS processes; MVVM commands are `StoppableCommand` and `EnhancedCommand` in `Zafiro.UI.Commands`.
+- All packages share one version; every merge to master is a release and breaking changes bump the major. Pin versions.
+- `Zafiro.FileSystem.Sftp`, `XPath` and `XPathMapper` under `src/` are not built or published.
+
+## Packages
+
+- [Zafiro](https://github.com/SuperJMN/Zafiro/blob/master/src/Zafiro/README.md): Result/Maybe helpers, Rx operators, JSON settings, process runner, trees, intervals, tables, clustering.
+- [Zafiro.DivineBytes](https://github.com/SuperJMN/Zafiro/blob/master/src/Zafiro.DivineBytes/README.md): `IByteSource`, containers (in-memory directory trees), `Path`, hashing, URI downloads.
+- [Zafiro.UI](https://github.com/SuperJMN/Zafiro/blob/master/src/Zafiro.UI/README.md): sections, navigation, shell, wizards, stoppable and enhanced commands, jobs (ReactiveUI).
+- [Zafiro.UserStorage](https://github.com/SuperJMN/Zafiro/blob/master/src/Zafiro.UserStorage/README.md): per-user byte and JSON storage on disk, in memory or in browser localStorage.
+- [Zafiro.FileSystem.Mutable](https://github.com/SuperJMN/Zafiro/blob/master/src/Zafiro.FileSystem.Mutable/README.md): the file-system contract.
+- [Zafiro.FileSystem.Local](https://github.com/SuperJMN/Zafiro/blob/master/src/Zafiro.FileSystem.Local/README.md): local disk backend (Linux, Windows).
+- [Zafiro.FileSystem.SeaweedFS](https://github.com/SuperJMN/Zafiro/blob/master/src/Zafiro.FileSystem.SeaweedFS/README.md): SeaweedFS Filer backend (experimental).
+
+## Repository
+
+- [README](https://github.com/SuperJMN/Zafiro/blob/master/README.md): overview, package status and what to expect.
+- [Development guide](https://github.com/SuperJMN/Zafiro/blob/master/docs/Development.md): layout, build, test, release and code conventions.
+- [Tests](https://github.com/SuperJMN/Zafiro/tree/master/test): executable examples of each API.
+
+## Optional
+
+- [Zafiro.FileSystem.Dynamic](https://github.com/SuperJMN/Zafiro/blob/master/src/Zafiro.FileSystem.Dynamic/README.md): DynamicData-based directory contracts, interfaces only.
+- [Zafiro.FileSystem.Core](https://github.com/SuperJMN/Zafiro/blob/master/src/Zafiro.FileSystem/README.md): legacy path-based file-system API.
+- [Zafiro.FileSystem.SeaweedFS.Filer.Client](https://github.com/SuperJMN/Zafiro/blob/master/src/Zafiro.FilesSystem.SeaweedFS.Filer.Client/README.md): Refit client for the SeaweedFS Filer HTTP API.
+- [Zafiro.Avalonia](https://github.com/SuperJMN/Zafiro.Avalonia): Avalonia controls and views built on Zafiro.UI.

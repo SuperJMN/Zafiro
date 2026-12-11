@@ -5,8 +5,8 @@ utilities (`Zafiro`: CSharpFunctionalExtensions helpers, reactive streams,
 commands), `Zafiro.DivineBytes` (byte sources and containers), the
 `Zafiro.FileSystem` abstraction and its backends, `Zafiro.UI` and
 `Zafiro.UserStorage`. Its consumers are the owner's applications and
-libraries, such as `Zafiro.Avalonia`. `WARP.md` describes the layout and the
-commands in more detail.
+libraries, such as `Zafiro.Avalonia`. `docs/Development.md` describes the layout
+and the commands in more detail.
 
 ## Project
 

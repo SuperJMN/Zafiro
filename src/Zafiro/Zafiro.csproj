@@ -8,6 +8,11 @@
 
     <Import Project="..\Common.props" />
 
+    <PropertyGroup>
+        <Description>Functional and reactive building blocks for .NET: helpers that combine CSharpFunctionalExtensions (Result, Maybe) with System.Reactive, JSON settings, a process runner, trees, intervals, tables and clustering.</Description>
+        <PackageTags>$(PackageTags);rx;observable;settings;trees;intervals;clustering</PackageTags>
+    </PropertyGroup>
+
     <ItemGroup>
         <PackageReference Include="CSharpFunctionalExtensions" />
         <PackageReference Include="DynamicData" />

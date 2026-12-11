@@ -8,17 +8,30 @@
     <PropertyGroup>
         <PackageId>$(MSBuildProjectName)</PackageId>
         <Authors>SuperJMN</Authors>
-        <Description>The Cross-platform Crema for .NET Devs</Description>
+        <!-- Each package overrides Description and appends to PackageTags after importing this file. -->
+        <Description>Part of Zafiro, a family of functional and reactive .NET libraries built on CSharpFunctionalExtensions and System.Reactive.</Description>
         <PackageRequireLicenseAcceptance>False</PackageRequireLicenseAcceptance>
-        <PackageTags>WPF XAML Cross-Platform Avalonia AvaloniaUI</PackageTags>
+        <PackageTags>zafiro;dotnet;csharp;functional;reactive;rx;csharpfunctionalextensions;result;maybe</PackageTags>
         <Product>Zafiro</Product>
         <Company>José Manuel Nieto (@SuperJMN)</Company>
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
         <PackageIcon>icon.png</PackageIcon>
+        <PackageProjectUrl>https://github.com/SuperJMN/Zafiro</PackageProjectUrl>
+        <RepositoryUrl>https://github.com/SuperJMN/Zafiro</RepositoryUrl>
+        <RepositoryType>git</RepositoryType>
     </PropertyGroup>
 
     <ItemGroup>
         <None Include="..\..\icon.png" Pack="true" PackagePath=""/>
+    </ItemGroup>
+
+    <!-- A package whose project folder holds a README.md ships it as its NuGet readme. -->
+    <PropertyGroup Condition="Exists('$(MSBuildProjectDirectory)/README.md')">
+        <PackageReadmeFile>README.md</PackageReadmeFile>
+    </PropertyGroup>
+
+    <ItemGroup Condition="Exists('$(MSBuildProjectDirectory)/README.md')">
+        <None Include="$(MSBuildProjectDirectory)/README.md" Pack="true" PackagePath=""/>
     </ItemGroup>
 
 </Project>

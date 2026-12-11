@@ -9,5 +9,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+    <Import Project="..\Common.props" />
+
+    <PropertyGroup>
+        <Description>Experimental contracts for directories exposed as DynamicData change sets (IDynamicDirectory).</Description>
+        <PackageTags>$(PackageTags);filesystem;dynamicdata</PackageTags>
+    </PropertyGroup>
 
 </Project>

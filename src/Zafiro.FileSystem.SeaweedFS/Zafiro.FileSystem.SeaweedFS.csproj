@@ -5,6 +5,11 @@
         <Nullable>enable</Nullable>
     </PropertyGroup>
     <Import Project="..\Common.props" />
+
+    <PropertyGroup>
+        <Description>SeaweedFS Filer backend for the Zafiro.FileSystem.Mutable abstraction. Experimental.</Description>
+        <PackageTags>$(PackageTags);filesystem;seaweedfs;storage</PackageTags>
+    </PropertyGroup>
     <ItemGroup>
         <PackageReference Include="CSharpFunctionalExtensions" />
         <PackageReference Include="Refit" />

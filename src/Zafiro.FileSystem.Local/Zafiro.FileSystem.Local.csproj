@@ -5,6 +5,11 @@
         <Nullable>enable</Nullable>
     </PropertyGroup>
     <Import Project="..\Common.props" />
+
+    <PropertyGroup>
+        <Description>Local disk backend (Linux, Windows) for the Zafiro.FileSystem.Mutable abstraction, built on System.IO.Abstractions.</Description>
+        <PackageTags>$(PackageTags);filesystem;io;local;disk</PackageTags>
+    </PropertyGroup>
     <ItemGroup>
 
         <ProjectReference Include="..\Zafiro.DivineBytes\Zafiro.DivineBytes.csproj" />

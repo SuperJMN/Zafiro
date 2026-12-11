@@ -257,25 +257,14 @@ public class ReleaseTimingTests
     {
         var stream = new RecordingStream();
         var source = factory.Create(() => stream);
+
+        // The observer holds the subscription before it uses it: Subscribe hands it over when it returns, and the
+        // reading does not wait for that.
         var subscribed = new TaskCompletionSource<IDisposable>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         subscribed.SetResult(source.Bytes.Subscribe(_ => subscribed.Task.WaitAsync(Guard).GetAwaiter().GetResult().Dispose(), _ => { }));
         await stream.Released.WaitAsync(Guard);
 
-        Assert.Equal(1, stream.Reads);
-    }
-
-    [Theory]
-    [MemberData(nameof(StreamSources))]
-    public async Task Taking_the_first_chunk_stops_the_reading_when_the_reads_complete_synchronously(StreamSource factory)
-    {
-        var stream = new RecordingStream();
-        var source = factory.Create(() => stream);
-
-        var firstChunk = await source.Bytes.FirstAsync().ToTask().WaitAsync(Guard);
-        await stream.Released.WaitAsync(Guard);
-
-        Assert.Equal(ChunkSize, firstChunk.Length);
         Assert.Equal(1, stream.Reads);
     }
 
@@ -321,7 +310,7 @@ public class ReleaseTimingTests
     }
 
     [Fact]
-    public async Task Taking_the_first_chunk_of_a_concatenation_does_not_open_its_second_part()
+    public async Task An_observer_that_unsubscribes_at_a_chunk_of_a_concatenation_keeps_its_second_part_from_being_opened()
     {
         var first = new RecordingStream();
         var secondOpened = 0;
@@ -329,29 +318,16 @@ public class ReleaseTimingTests
             ByteSource.FromStreamFactory(() => first, ChunkSize),
             ByteSource.FromStreamFactory(() =>
             {
-                secondOpened++;
+                Interlocked.Increment(ref secondOpened);
                 return new RecordingStream();
             }, ChunkSize));
+        var subscribed = new TaskCompletionSource<IDisposable>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        await source.Bytes.FirstAsync().ToTask().WaitAsync(Guard);
+        subscribed.SetResult(source.Bytes.Subscribe(_ => subscribed.Task.WaitAsync(Guard).GetAwaiter().GetResult().Dispose(), _ => { }));
         await first.Released.WaitAsync(Guard);
 
         Assert.Equal(1, first.Reads);
-        Assert.Equal(0, secondOpened);
-    }
-
-    [Fact]
-    public async Task Unsubscribing_at_a_chunk_of_the_second_part_of_a_concatenation_stops_the_reading_there()
-    {
-        var second = new RecordingStream();
-        var source = ByteSource.Concat(
-            ByteSource.FromStreamFactory(() => new RecordingStream(), ChunkSize),
-            ByteSource.FromStreamFactory(() => second, ChunkSize));
-
-        await source.Bytes.Skip(ChunkCount).FirstAsync().ToTask().WaitAsync(Guard);
-        await second.Released.WaitAsync(Guard);
-
-        Assert.Equal(1, second.Reads);
+        Assert.Equal(0, Volatile.Read(ref secondOpened));
     }
 
     [Fact]

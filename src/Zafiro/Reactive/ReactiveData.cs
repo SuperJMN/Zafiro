@@ -42,12 +42,16 @@ public static class ReactiveData
     /// <para>
     /// Reading runs on the thread pool, never inside <c>Subscribe</c>, also when the reads complete synchronously:
     /// a subscriber may block its own thread until the chunks arrive, and an observer that unsubscribes at a chunk
-    /// stops the reading at that chunk once it holds the subscription. An observer that unsubscribes at the very
-    /// first chunk holds it as soon as its <c>Subscribe</c> call returns; chunks read in between, if any, are not
-    /// delivered.
+    /// stops the reading at that chunk once it holds the subscription. <c>Subscribe</c> hands the subscription
+    /// over when it returns, and the reading does not wait for that: an observer that unsubscribes at the first
+    /// chunks (<c>FirstAsync</c>, <c>Take</c>) of a stream whose reads complete synchronously, such as a
+    /// <see cref="MemoryStream"/>, may find that the reading went further, up to the end of the stream, before the
+    /// subscription reached it. Those chunks are read and, once the subscription is disposed, not delivered.
     /// </para>
     /// <para>
-    /// A read that fails, or that the stream cancels by itself, is an <c>OnError</c>.
+    /// A read that fails, or that the stream cancels by itself, is an <c>OnError</c>, and so is what the observer
+    /// throws from <c>OnNext</c>. What it throws from <c>OnCompleted</c> or <c>OnError</c> is not caught: it is
+    /// an unhandled exception of the thread pool, as with a source of Rx that runs on a scheduler.
     /// </para>
     /// </remarks>
     /// <param name="stream">The stream to convert. The observable owns it once it is subscribed.</param>
@@ -140,43 +144,96 @@ public static class ReactiveData
     }
 
     /// <summary>One subscription to the chunks of a stream: it reads, releases and then signals the end.</summary>
-    private sealed class Reading(Stream stream, int bufferSize, IObserver<byte[]> observer) : IDisposable
+    private sealed class Reading : IDisposable
     {
-        private const int NotStarted = 0;
-        private const int Started = 1;
-        private const int Released = 2;
-
+        private readonly Stream stream;
+        private readonly int bufferSize;
+        private readonly IObserver<byte[]> observer;
+        private readonly object sync = new();
         private readonly CancellationTokenSource unsubscription = new();
+        private readonly CancellationToken unsubscribed;
         private readonly TaskCompletionSource released = new();
-        private int state = NotStarted;
+        private bool started;
+        private bool ended;
+        private bool disposed;
+        private bool cancelled;
+
+        public Reading(Stream stream, int bufferSize, IObserver<byte[]> observer)
+        {
+            this.stream = stream;
+            this.bufferSize = bufferSize;
+            this.observer = observer;
+            unsubscribed = unsubscription.Token;
+        }
 
         public void Start()
         {
-            if (Interlocked.CompareExchange(ref state, Started, NotStarted) == NotStarted)
+            lock (sync)
             {
-                _ = Read();
+                if (disposed)
+                {
+                    return;
+                }
+
+                started = true;
             }
+
+            Read();
         }
 
         public void Dispose()
         {
+            bool reads;
+
+            lock (sync)
+            {
+                if (disposed)
+                {
+                    return;
+                }
+
+                disposed = true;
+
+                if (ended)
+                {
+                    // Nothing is left to cancel.
+                    unsubscription.Dispose();
+                    return;
+                }
+
+                reads = started;
+            }
+
+            // Outside the lock: a read that honours the token may go on, to the end of the reading, inside this call.
             unsubscription.Cancel();
 
-            if (Interlocked.CompareExchange(ref state, Released, NotStarted) == NotStarted)
-            {
-                // Nothing reads the stream and nothing will.
-                Release();
-            }
-            else
+            if (reads)
             {
                 // The loop releases the stream when the read that is pending returns.
                 PendingRelease.Add(released.Task);
             }
+            else
+            {
+                // Nothing reads the stream and nothing will.
+                Release();
+                End();
+            }
+
+            lock (sync)
+            {
+                cancelled = true;
+
+                if (ended)
+                {
+                    unsubscription.Dispose();
+                }
+            }
         }
 
-        private async Task Read()
+        // async void: the reading is the root of its thread-pool work, so what the observer throws from
+        // OnCompleted or OnError is unhandled there, as it is in a source of Rx that runs on a scheduler.
+        private async void Read()
         {
-            var token = unsubscription.Token;
             byte[]? buffer = null;
             Exception? error = null;
 
@@ -185,11 +242,11 @@ public static class ReactiveData
                 buffer = ArrayPool<byte>.Shared.Rent(bufferSize);
                 var memory = new Memory<byte>(buffer, 0, bufferSize);
 
-                while (!token.IsCancellationRequested)
+                while (!unsubscribed.IsCancellationRequested)
                 {
-                    var bytesRead = await stream.ReadAsync(memory, token).ConfigureAwait(false);
+                    var bytesRead = await stream.ReadAsync(memory, unsubscribed).ConfigureAwait(false);
 
-                    if (bytesRead <= 0 || token.IsCancellationRequested)
+                    if (bytesRead <= 0 || unsubscribed.IsCancellationRequested)
                     {
                         break;
                     }
@@ -198,7 +255,7 @@ public static class ReactiveData
                     observer.OnNext(memory[..bytesRead].ToArray());
                 }
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            catch (OperationCanceledException) when (unsubscribed.IsCancellationRequested)
             {
                 // The subscription was disposed during the read.
             }
@@ -214,8 +271,9 @@ public static class ReactiveData
 
             var releaseError = Release();
             error ??= releaseError;
+            End();
 
-            if (token.IsCancellationRequested)
+            if (unsubscribed.IsCancellationRequested)
             {
                 return;
             }
@@ -232,8 +290,6 @@ public static class ReactiveData
 
         private Exception? Release()
         {
-            Volatile.Write(ref state, Released);
-
             try
             {
                 stream.Dispose();
@@ -246,6 +302,20 @@ public static class ReactiveData
             finally
             {
                 released.TrySetResult();
+            }
+        }
+
+        /// <summary>Nothing uses the token any more: its source goes now, or when the cancellation under way returns.</summary>
+        private void End()
+        {
+            lock (sync)
+            {
+                ended = true;
+
+                if (!disposed || cancelled)
+                {
+                    unsubscription.Dispose();
+                }
             }
         }
     }

@@ -135,6 +135,14 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// at the start of the content, on every call: each subscription calls it once, reads that stream to its end
     /// and disposes it before it signals the completion or the error, or once the read that is pending returns
     /// when the subscription is disposed. Creating the source does not call the factory.
+    /// <para>
+    /// The stream is read on the thread pool, without waiting for the subscriber to hold its subscription. A
+    /// subscriber that unsubscribes at a chunk it holds the subscription for stops the reading at that chunk. One
+    /// that unsubscribes at the first chunks (<c>FirstAsync</c>, <c>Take</c>) of a stream whose reads complete
+    /// synchronously, such as a <see cref="MemoryStream"/>, may find that the reading went further before the
+    /// subscription reached it, up to the end of the stream and, in a <see cref="Concat(IByteSource[])"/>, into
+    /// the next part: what was read is not delivered, and every stream that was opened is disposed.
+    /// </para>
     /// </remarks>
     /// <param name="streamFactory">A factory method that returns a new Stream to read from. The source owns the stream it returns.</param>
     /// <param name="bufferSize">Size of each emitted chunk.</param>

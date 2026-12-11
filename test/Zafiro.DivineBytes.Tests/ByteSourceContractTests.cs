@@ -169,7 +169,7 @@ public class ByteSourceContractTests
         await probe.EverythingOpenedIsReleased.WaitAsync(Guard);
 
         Assert.Equal(probe.Content[..ChunkSize], firstChunk);
-        Assert.Equal(1, probe.Opened);
+        Assert.InRange(probe.Opened, 1, factory.OpensPerRead);
         Assert.Equal(probe.Opened, probe.Released);
     }
 

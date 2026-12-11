@@ -80,11 +80,29 @@ namespace Zafiro.Tests
         public async Task ToObservable_stops_reading_at_the_chunk_where_its_observer_unsubscribes()
         {
             var stream = new CountingStream(new byte[100]);
+            var subscribed = new TaskCompletionSource<IDisposable>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var disposed = new TaskCompletionSource();
+            stream.Disposed += () => disposed.TrySetResult();
 
-            var first = await stream.ToObservable(10).FirstAsync();
+            // The observer holds the subscription before it uses it: Subscribe hands it over when it returns.
+            subscribed.SetResult(stream.ToObservable(10).Subscribe(_ => subscribed.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult().Dispose()));
+            await disposed.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-            Assert.Equal(10, first.Length);
             Assert.Equal(90, stream.Unread);
+        }
+
+        [Fact]
+        public async Task ToObservable_subscription_can_be_disposed_again_after_the_completion()
+        {
+            var stream = new MemoryStream(new byte[] { 1, 2, 3 });
+            var completed = new TaskCompletionSource();
+
+            var subscription = stream.ToObservable(1).Subscribe(_ => { }, completed.SetResult);
+            await completed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            subscription.Dispose();
+            subscription.Dispose();
+
+            Assert.False(stream.CanRead);
         }
 
         [Fact]
@@ -103,12 +121,15 @@ namespace Zafiro.Tests
             {
             }
 
+            public event Action? Disposed;
+
             public int Unread { get; private set; }
 
             protected override void Dispose(bool disposing)
             {
                 Unread = (int)(Length - Position);
                 base.Dispose(disposing);
+                Disposed?.Invoke();
             }
         }
 

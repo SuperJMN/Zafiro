@@ -1,5 +1,4 @@
 using CSharpFunctionalExtensions;
-using MoreLinq;
 
 namespace Zafiro.DivineBytes;
 
@@ -7,16 +6,14 @@ public static class PathMixin
 {
     public static Path MakeRelativeTo(this Path path, Path relativeTo)
     {
-        var relativePathChunks =
-            relativeTo.RouteFragments
-                .ZipLongest(path.RouteFragments, (x, y) => (x, y))
-                .SkipWhile(x => x.x == x.y)
-                .Select(x => x.x is null ? new[] { x.y } : new[] { "..", x.y })
-                .Transpose()
-                .SelectMany(x => x)
-                .OfType<string>();
+        var common = relativeTo.RouteFragments
+            .Zip(path.RouteFragments, (x, y) => x == y)
+            .TakeWhile(equal => equal)
+            .Count();
 
-        return new Path(relativePathChunks);
+        var climbs = Enumerable.Repeat("..", relativeTo.RouteFragments.Count() - common);
+
+        return new Path(climbs.Concat(path.RouteFragments.Skip(common)));
     }
 
     public static Path Combine(this Path self, Path path)

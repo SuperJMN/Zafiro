@@ -30,11 +30,13 @@ public class TimeoutTests
     public async Task The_time_of_a_chunk_is_measured_with_the_given_clock(Named<Func<IByteSource, TimeSpan, TimeProvider?, IByteSource>> timeout)
     {
         var gate = new Gate();
-        var source = timeout.Value(ByteSource.FromStreamFactory(() => gate), AnHour, InstantTime.Instance);
+        var time = new InstantTime();
+        var source = timeout.Value(ByteSource.FromStreamFactory(() => gate), AnHour, time);
 
         var failure = await Reads.Failure(source);
 
         Assert.Contains("01:00:00", failure?.Message);
+        Assert.Contains(AnHour, time.Waits);
         Assert.True(gate.Disposed);
     }
 
@@ -74,9 +76,11 @@ public class TimeoutTests
     }
 
     [Fact]
-    public void Rejects_a_time_that_is_not_positive()
+    public void Rejects_a_time_that_is_not_positive_or_that_a_timer_cannot_measure()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => Pipe.Timeout(TimeSpan.Zero));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Pipe.Timeout(TimeSpan.FromDays(60)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Pipe.Timeout(TimeSpan.MaxValue));
     }
 
     /// <summary>A stream whose reads wait until they are cancelled.</summary>

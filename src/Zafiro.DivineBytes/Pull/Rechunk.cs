@@ -9,7 +9,10 @@ namespace Zafiro.DivineBytes
         /// shorter. A chunk of the source that holds a whole new chunk is handed on as a slice; the others are joined
         /// into a new array per chunk. The length is the source's.
         /// </summary>
-        /// <param name="size">The number of bytes of each chunk. It is positive.</param>
+        /// <param name="size">
+        /// The number of bytes of each chunk. It is positive. A chunk being joined is an array of this size, also the
+        /// last one, so a size far larger than the source wastes memory.
+        /// </param>
         public static Pipe Rechunk(int size)
         {
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(size);

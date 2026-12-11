@@ -127,19 +127,26 @@ public class FinallyTests
     public async Task Can_delete_the_file_the_source_read_from()
     {
         var path = global::System.IO.Path.GetTempFileName();
-        await File.WriteAllTextAsync(path, Text);
-        FileStream? opened = null;
-        var closedWhenDeleted = false;
-        var source = ByteSource.FromStreamFactory(() => opened = File.OpenRead(path)).Finally(() =>
+        try
         {
-            closedWhenDeleted = opened is { CanRead: false };
+            await File.WriteAllTextAsync(path, Text);
+            FileStream? opened = null;
+            var closedWhenDeleted = false;
+            var source = ByteSource.FromStreamFactory(() => opened = File.OpenRead(path)).Finally(() =>
+            {
+                closedWhenDeleted = opened is { CanRead: false };
+                File.Delete(path);
+            });
+
+            await Reads.FirstChunk(source);
+
+            Assert.True(closedWhenDeleted);
+            Assert.False(File.Exists(path));
+        }
+        finally
+        {
             File.Delete(path);
-        });
-
-        await Reads.FirstChunk(source);
-
-        Assert.True(closedWhenDeleted);
-        Assert.False(File.Exists(path));
+        }
     }
 
     [Fact]

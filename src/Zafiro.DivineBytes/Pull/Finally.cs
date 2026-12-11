@@ -62,6 +62,10 @@ internal static partial class ByteSourceExtensions
                 {
                     await chunks.DisposeAsync().ConfigureAwait(false);
                 }
+                catch when (failed)
+                {
+                    // The failure of the read stands.
+                }
                 catch
                 {
                     failed = true;

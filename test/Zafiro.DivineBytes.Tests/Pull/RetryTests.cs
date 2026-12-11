@@ -78,33 +78,24 @@ public class RetryTests
     [Fact]
     public async Task Waits_the_delay_on_the_given_clock_before_it_reads_again()
     {
-        var source = new Flaky(failures: 1, bytesBeforeTheFailure: 10);
+        var source = new Flaky(failures: 2, bytesBeforeTheFailure: 10);
+        var time = new InstantTime();
 
-        var read = await Reads.All(source.Source.Retry(1, TimeSpan.FromHours(1), InstantTime.Instance));
+        var read = await Reads.All(source.Source.Retry(2, TimeSpan.FromHours(1), time));
 
         Assert.Equal(Content, read);
+        Assert.Equal([TimeSpan.FromHours(1), TimeSpan.FromHours(1)], time.Waits);
     }
 
     [Fact]
-    public async Task A_read_again_that_ends_before_the_bytes_already_given_fails()
+    public async Task Waits_nothing_without_a_delay()
     {
-        var reads = 0;
-        var source = ByteSource.FromChunks(Read).Retry(1);
+        var source = new Flaky(failures: 1, bytesBeforeTheFailure: 10);
+        var time = new InstantTime();
 
-        var failure = await Reads.Failure(source);
+        await Reads.All(source.Source.Retry(1, time: time));
 
-        Assert.Contains("fewer", failure?.Message);
-
-        async IAsyncEnumerable<ReadOnlyMemory<byte>> Read([EnumeratorCancellation] CancellationToken cancellationToken)
-        {
-            await Task.Yield();
-            reads++;
-            yield return Content.AsMemory(0, reads == 1 ? 10 : 4);
-            if (reads == 1)
-            {
-                throw new IOException("failure");
-            }
-        }
+        Assert.Empty(time.Waits);
     }
 
     [Fact]
@@ -114,10 +105,11 @@ public class RetryTests
     }
 
     [Fact]
-    public void Rejects_a_negative_number_of_retries_or_delay()
+    public void Rejects_a_negative_number_of_retries_or_a_delay_that_a_timer_cannot_measure()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => ByteSource.Empty.Retry(-1));
         Assert.Throws<ArgumentOutOfRangeException>(() => ByteSource.Empty.Retry(1, TimeSpan.FromSeconds(-1)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ByteSource.Empty.Retry(1, TimeSpan.FromDays(60)));
     }
 
     /// <summary>

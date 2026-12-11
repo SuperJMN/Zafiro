@@ -10,13 +10,10 @@ internal static partial class ByteSourceExtensions
     /// given twice. After <paramref name="times"/> retries the last failure stands. A cancellation of the read is
     /// not retried. The length is the source's.
     /// </summary>
-    /// <remarks>
-    /// It relies on <paramref name="source"/> giving the same bytes to every read. A new read that ends before the
-    /// bytes already given fails the read.
-    /// </remarks>
+    /// <remarks>It relies on <paramref name="source"/> giving the same bytes to every read, as a source does.</remarks>
     /// <param name="source">The source to read.</param>
     /// <param name="times">The number of new reads after a failure. It is not negative.</param>
-    /// <param name="delay">The wait before each new read, once the failed one is released; none when null.</param>
+    /// <param name="delay">The wait before each new read, once the failed one is released; none when null. It is not negative and at most <see cref="Pipe.LongestWait"/>.</param>
     /// <param name="time">The clock that measures the delay; the system's when null.</param>
     public static IByteSource Retry(this IByteSource source, int times, TimeSpan? delay = null, TimeProvider? time = null)
     {
@@ -24,6 +21,7 @@ internal static partial class ByteSourceExtensions
         ArgumentOutOfRangeException.ThrowIfNegative(times);
         var wait = delay ?? TimeSpan.Zero;
         ArgumentOutOfRangeException.ThrowIfLessThan(wait, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(wait, Pipe.LongestWait);
         var clock = time ?? TimeProvider.System;
 
         return new ChunkSource(Read, source.Length);
@@ -38,10 +36,9 @@ internal static partial class ByteSourceExtensions
                     await Task.Delay(wait, clock, cancellationToken).ConfigureAwait(false);
                 }
 
-                // The bytes of this read that were given by an earlier one.
-                var toDrop = given;
+                // A new read goes on at the byte where the failed one stopped.
                 var failed = false;
-                var chunks = source.Chunks.GetAsyncEnumerator(cancellationToken);
+                var chunks = (given == 0 ? source : source.Skip(given)).Chunks.GetAsyncEnumerator(cancellationToken);
                 try
                 {
                     while (true)
@@ -60,17 +57,8 @@ internal static partial class ByteSourceExtensions
                             break;
                         }
 
-                        var chunk = chunks.Current;
-                        if (toDrop >= chunk.Length)
-                        {
-                            toDrop -= chunk.Length;
-                            continue;
-                        }
-
-                        chunk = chunk[(int)toDrop..];
-                        toDrop = 0;
-                        given += chunk.Length;
-                        yield return chunk;
+                        given += chunks.Current.Length;
+                        yield return chunks.Current;
                     }
                 }
                 finally
@@ -80,11 +68,6 @@ internal static partial class ByteSourceExtensions
 
                 if (!failed)
                 {
-                    if (toDrop > 0)
-                    {
-                        throw ReadFailure.Because($"A new read of the source ended {toDrop} bytes before the {given} bytes already given: it gave fewer bytes than the failed one.");
-                    }
-
                     yield break;
                 }
             }

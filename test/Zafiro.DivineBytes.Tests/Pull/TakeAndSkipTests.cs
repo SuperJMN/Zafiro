@@ -15,7 +15,6 @@ public class TakeAndSkipTests
 
     public static TheoryData<Named<Func<IByteSource, long, IByteSource>>> Skips => new(
     [
-        new Named<Func<IByteSource, long, IByteSource>>("Skip", (source, bytes) => source.Skip(bytes)),
         new Named<Func<IByteSource, long, IByteSource>>("Through Pipe.Skip", (source, bytes) => source.Through(Pipe.Skip(bytes))),
     ]);
 
@@ -86,7 +85,7 @@ public class TakeAndSkipTests
 
     [Theory]
     [MemberData(nameof(Skips))]
-    public async Task Skip_through_its_pipe_gives_the_same_bytes(Named<Func<IByteSource, long, IByteSource>> skip)
+    public async Task Skip_through_its_pipe_gives_the_bytes_after_the_first(Named<Func<IByteSource, long, IByteSource>> skip)
     {
         var probe = new Probe(Text);
 

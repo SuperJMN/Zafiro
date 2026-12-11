@@ -16,7 +16,7 @@ Depends on `Zafiro` (CSharpFunctionalExtensions, System.Reactive) and
 
 | Type | What it is |
 | --- | --- |
-| `IByteSource` | `IObservable<byte[]>` with `Bytes` (the chunks) and `Maybe<long> Length` (known size, if any). |
+| `IByteSource` | `IObservable<byte[]>` with `Bytes` (the chunks), `Chunks` (the same chunks, pulled) and `Maybe<long> Length` (known size, if any). |
 | `ByteSource` | The default implementation and the factory methods (`FromString`, `FromBytes`, `FromStreamFactory`…). |
 | `INamedByteSource`, `Resource` | A byte source with a `Name`: a file, without a file system. |
 | `IContainer`, `RootContainer` | A tree of named byte sources and its root, which has no name. |
@@ -38,6 +38,28 @@ IByteSource both  = ByteSource.Concat(text, file);
 // the Result of FromUri reports only an unsupported scheme
 Result<IByteSource> download = await ByteSourceUriFactoryMethods.FromUri(new Uri(url), httpClient);
 ```
+
+A source also has `Chunks`, an `IAsyncEnumerable<ReadOnlyMemory<byte>>` that is
+pulled: every `await foreach` over it is one read, and the next chunk is
+produced when the loop asks for it. These factories build sources on it, which
+have released what a read acquired when the loop ends:
+
+```csharp
+IByteSource none     = ByteSource.Empty;
+IByteSource failed   = ByteSource.Failed("no such release");
+IByteSource archive  = ByteSource.FromWriter(async (stream, ct) =>      // what a writer writes to a stream
+{
+    await stream.WriteAsync(new byte[] { 1, 2, 3 }, ct);
+    return Result.Success();
+});
+IByteSource deferred = ByteSource.Defer(ct => Task.FromResult(Result.Success(text)));   // decided at each read
+IByteSource leased   = ByteSource.Using(                                // a resource per read, disposed when it ends
+    ct => Task.FromResult(Result.Success(new MemoryStream(new byte[] { 1, 2, 3 }))),
+    stream => ByteSource.FromStreamFactory(() => new MemoryStream(stream.ToArray())));
+```
+
+`ByteSource.FromChunks` builds a source from such a sequence, for whoever writes
+an operator.
 
 Prefer the factories that take a `Func<Stream>` or `Func<Task<Stream>>`
 (`FromStreamFactory`, `FromAsyncStreamFactory`): they open a fresh stream for

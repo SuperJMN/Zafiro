@@ -1,0 +1,68 @@
+using System.Reactive.Linq;
+using System.Runtime.CompilerServices;
+
+namespace Zafiro.DivineBytes.Pull;
+
+/// <summary>The operators and edges of the pull core over <see cref="IByteSource"/>. Internal until the cut (#185).</summary>
+internal static class ByteSourceExtensions
+{
+    /// <summary>
+    /// The same bytes with a stated <see cref="IByteSource.Length"/>, which every read checks: a read fails at the
+    /// chunk that takes it over <paramref name="length"/>, without yielding that chunk, and at its end when it
+    /// yielded fewer bytes.
+    /// </summary>
+    /// <param name="source">The source to read.</param>
+    /// <param name="length">The number of bytes of every read of <paramref name="source"/>.</param>
+    public static IByteSource WithLength(this IByteSource source, long length)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+
+        return new ChunkSource(Read, length);
+
+        async IAsyncEnumerable<ReadOnlyMemory<byte>> Read([EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            long read = 0;
+            await foreach (var chunk in source.Chunks.WithCancellation(cancellationToken).ConfigureAwait(false))
+            {
+                read += chunk.Length;
+                if (read > length)
+                {
+                    throw ReadFailure.Because($"The source yielded more than the {length} bytes of its stated length.");
+                }
+
+                yield return chunk;
+            }
+
+            if (read < length)
+            {
+                throw ReadFailure.Because($"The source yielded {read} bytes, fewer than the {length} of its stated length.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// The chunks of a source as a cold observable: each subscription is one read, and disposing it cancels the
+    /// read. It asks for the next chunk when <c>OnNext</c> returns, so a synchronous observer sets the pace. A
+    /// failed read is an <c>OnError</c>.
+    /// </summary>
+    /// <param name="source">The source to read.</param>
+    public static IObservable<ReadOnlyMemory<byte>> ToObservable(this IByteSource source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        return Observable.Create<ReadOnlyMemory<byte>>(async (observer, cancellationToken) =>
+        {
+            await foreach (var chunk in source.Chunks.WithCancellation(cancellationToken).ConfigureAwait(false))
+            {
+                observer.OnNext(chunk);
+
+                // A source in memory does not wait, so it would not see that the observer has left.
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+            }
+        });
+    }
+}

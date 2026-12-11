@@ -1,3 +1,4 @@
+using System.Reactive.Linq;
 using CSharpFunctionalExtensions;
 
 namespace Zafiro.DivineBytes;
@@ -63,6 +64,29 @@ public interface IByteSource : IObservable<byte[]>
     /// <see cref="IByteSource"/> says; subscribing to the source itself is the same.
     /// </summary>
     IObservable<byte[]> Bytes { get; }
+
+    /// <summary>
+    /// Gets the chunks of the source as a sequence that is pulled: every enumeration reads the source again, and
+    /// the next chunk is produced when the consumer asks for it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// One enumeration is one read. Nothing happens until its first <c>MoveNextAsync</c>; the read is cancelled
+    /// through the token of <c>GetAsyncEnumerator</c> (<c>WithCancellation</c>); a failed read throws from
+    /// <c>MoveNextAsync</c>; and the enumerator is always disposed, as <c>await foreach</c> does. A chunk is never
+    /// written again once it is yielded, so a consumer may keep it without copying it.
+    /// </para>
+    /// <para>
+    /// A source that implements this member, as those of <see cref="ByteSource.FromChunks"/>,
+    /// <see cref="ByteSource.FromWriter"/>, <see cref="ByteSource.Defer"/> and <see cref="ByteSource.Using{T}"/> do,
+    /// has released what the read acquired when <c>DisposeAsync</c> of the enumerator completes. A source that
+    /// only has <see cref="Bytes"/> gets this implementation: each read subscribes to <see cref="Bytes"/> and
+    /// disposes that subscription when it ends by any path. It queues the arrays the subscription has pushed and
+    /// the consumer has not asked for yet, so it does not slow the source down, and what the subscription acquired
+    /// is released as the contract says of a disposed subscription: eventually.
+    /// </para>
+    /// </remarks>
+    IAsyncEnumerable<ReadOnlyMemory<byte>> Chunks => Pull.ByteSource.FromObservable(Bytes.Select(bytes => (ReadOnlyMemory<byte>)bytes), Length).Chunks;
 
     /// <summary>
     /// Gets the total number of bytes this source will emit when it is known without consuming the source.

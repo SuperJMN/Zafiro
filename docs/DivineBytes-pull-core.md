@@ -672,13 +672,20 @@ Per chunk, on the default 64 KiB chunks:
 |---|---|---|
 | Source over a stream | one array of the chunk size | one `ReadAsync`; synchronous for a `MemoryStream` or a cached file |
 | Source over memory | none: slices | none |
+| Source over a writer (`FromWriter`) | one array per `Write`, of the size written | one hand-over per `Write`, after which the reader resumes on the thread pool. A writer that writes field by field yields chunks of a few bytes; `Rechunk` merges them |
 | Operator that passes chunks on (`Take`, `Skip`, `Progress`, the pass-through values, `Finally`, `Timeout`, `Throttle`, `WithLength`, `Retry`) | none | one `MoveNextAsync` returning a `ValueTask<bool>`: a call and a step of the state machine when upstream completes synchronously |
 | Operator that builds chunks (`Compressed`, `Rechunk`, `Encode`) | one array per chunk it yields; its scratch buffer is rented once per read | none of its own |
 | Terminal (`WriteTo`, `Run`) | none | one `WriteAsync` |
 | `ReadAll` | the result, once, sized from `Length` when known | none |
 
-Per read: one enumerator per stage, and a linked `CancellationTokenSource`
-in `Timeout`.
+Per read: one enumerator per stage, a linked `CancellationTokenSource`
+in `Timeout`, and a thread in `FromWriter`. The writer starts on a thread of
+its own because a synchronous `Write` blocks until the reader asks: on the
+thread pool, 64 concurrent reads of a writer that makes 20 synchronous
+writes took 22 s on 32 cores, each blocked write holding a thread the
+readers needed (measured in the review of #178). What a writer does after
+its first `await` runs on the pool, where a synchronous write still holds a
+thread.
 
 A chain avoids a per-stage cost through `ValueTask` (a stage schedules
 nothing unless the source really waits), slices instead of copies, and

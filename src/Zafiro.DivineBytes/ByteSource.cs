@@ -397,14 +397,20 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
 
     /// <summary>
     /// Creates a source over what a function writes to a stream, such as an archive writer. A read runs
-    /// <paramref name="write"/> on the thread pool against a stream whose every write waits until the reader asks
-    /// for the next chunk, so one chunk is in flight. The bytes of each write are copied into the chunk.
+    /// <paramref name="write"/> against a stream whose every write waits until the reader asks for the next chunk,
+    /// so one chunk is in flight. Each write is one chunk, however small, and its bytes are copied into it.
     /// </summary>
     /// <remarks>
+    /// <paramref name="write"/> starts on a thread of its own, so a writer that writes synchronously to its end,
+    /// as an archive writer does, takes no thread of the pool while it waits for the reader. What a writer does
+    /// after its first <c>await</c> runs on the thread pool: a synchronous write there holds a pool thread until the
+    /// reader asks, so such a writer writes with <c>WriteAsync</c>.
+    /// <para>
     /// When the read ends before the writer does, the token of the writer is cancelled, a write that waits or
     /// comes later fails with an <see cref="OperationCanceledException"/>, and the disposal of the read completes
     /// once the task of <paramref name="write"/> has ended. A writer that ignores its token and stops writing
     /// keeps that disposal waiting. A failed <see cref="Result"/> or an exception of the writer fails the read.
+    /// </para>
     /// <para><inheritdoc cref="FromChunks" path="/remarks/node()" /></para>
     /// </remarks>
     /// <param name="write">Writes the whole content to the stream on every call, and observes the token.</param>
@@ -448,7 +454,7 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     }
 
     /// <summary>Creates a source whose every read fails with <paramref name="error"/>. It has no length.</summary>
-    /// <param name="error">The error of every read.</param>
+    /// <param name="error">The error of every read. It is not empty.</param>
     public static IByteSource Failed(string error)
     {
         return Pull.ByteSource.Failed(error);

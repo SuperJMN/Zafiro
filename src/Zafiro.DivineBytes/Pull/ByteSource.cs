@@ -58,7 +58,7 @@ internal static class ByteSource
 
     /// <summary>
     /// A source over a text. A read encodes it chunk by chunk, without a preamble, so the encoded text is never held
-    /// whole; no chunk exceeds <see cref="DefaultChunkSize"/>.
+    /// whole; a chunk holds as many characters as fit in <see cref="DefaultChunkSize"/> bytes.
     /// </summary>
     /// <param name="text">The content of the source.</param>
     /// <param name="encoding">The encoding of the bytes; UTF-8 when null.</param>
@@ -67,9 +67,6 @@ internal static class ByteSource
         ArgumentNullException.ThrowIfNull(text);
         encoding ??= Encoding.UTF8;
 
-        // The most characters whose bytes fit a chunk. GetMaxByteCount counts what an encoder may hold from the block
-        // before, such as half a surrogate pair.
-        var blockSize = Math.Max(1, DefaultChunkSize / encoding.GetMaxByteCount(1));
         var chunks = new MemoryChunks(Encoded());
 
         return new ChunkSource(_ => chunks, encoding.GetByteCount(text));
@@ -77,22 +74,33 @@ internal static class ByteSource
         IEnumerable<ReadOnlyMemory<byte>> Encoded()
         {
             var encoder = encoding.GetEncoder();
-            for (var offset = 0; offset < text.Length; offset += blockSize)
+            var offset = 0;
+            while (offset < text.Length)
             {
-                var block = text.AsMemory(offset, Math.Min(blockSize, text.Length - offset));
-                var chunk = Encode(encoder, block.Span, flush: offset + block.Length == text.Length);
-                if (chunk.Length > 0)
+                var chunk = Encode(encoder, text.AsSpan(offset), flush: false, out var encoded);
+                offset += encoded;
+                if (!chunk.IsEmpty)
                 {
                     yield return chunk;
                 }
             }
+
+            var held = Encode(encoder, ReadOnlySpan<char>.Empty, flush: true, out _);
+            if (!held.IsEmpty)
+            {
+                yield return held;
+            }
         }
 
-        static byte[] Encode(Encoder encoder, ReadOnlySpan<char> block, bool flush)
+        // The encoder is given all the text that is left and takes what fits the chunk, so it is the encoder that
+        // decides where a chunk ends, and it keeps what it holds of a character between two chunks. Flushing is a
+        // step of its own, once the text is consumed: it writes what the encoder still holds, such as the
+        // replacement of a high surrogate that ends the text.
+        ReadOnlyMemory<byte> Encode(Encoder encoder, ReadOnlySpan<char> rest, bool flush, out int encoded)
         {
-            var chunk = new byte[encoder.GetByteCount(block, flush)];
-            encoder.GetBytes(block, chunk, flush);
-            return chunk;
+            var chunk = new byte[rest.Length < DefaultChunkSize ? Math.Min(DefaultChunkSize, encoding.GetMaxByteCount(rest.Length)) : DefaultChunkSize];
+            encoder.Convert(rest, chunk, flush, out encoded, out var written, out _);
+            return chunk.AsMemory(0, written);
         }
     }
 
@@ -163,14 +171,20 @@ internal static class ByteSource
 
     /// <summary>
     /// A source over what a function writes to a stream, such as an archive writer. A read runs
-    /// <paramref name="write"/> on the thread pool against a stream whose every write waits until the reader asks
-    /// for the next chunk, so one chunk is in flight. The bytes of each write are copied into the chunk.
+    /// <paramref name="write"/> against a stream whose every write waits until the reader asks for the next chunk,
+    /// so one chunk is in flight. Each write is one chunk, however small, and its bytes are copied into it.
     /// </summary>
     /// <remarks>
+    /// <paramref name="write"/> starts on a thread of its own, so a writer that writes synchronously to its end,
+    /// as an archive writer does, takes no thread of the pool while it waits for the reader. What a writer does
+    /// after its first <c>await</c> runs on the thread pool: a synchronous write there holds a pool thread until the
+    /// reader asks, so such a writer writes with <c>WriteAsync</c>.
+    /// <para>
     /// When the read ends before the writer does, the token of the writer is cancelled, a write that waits or
     /// comes later fails with an <see cref="OperationCanceledException"/>, and the disposal of the read completes
     /// once the task of <paramref name="write"/> has ended. A writer that ignores its token and stops writing
     /// keeps that disposal waiting. A failed <see cref="Result"/> or an exception of the writer fails the read.
+    /// </para>
     /// </remarks>
     /// <param name="write">Writes the whole content to the stream on every call, and observes the token.</param>
     /// <param name="length">The number of bytes of every read, when it is known without writing them. It is not checked.</param>
@@ -184,7 +198,7 @@ internal static class ByteSource
         {
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var read = new WriterRead(stop.Token);
-            var writing = Task.Run(() => read.Run(write), CancellationToken.None);
+            var writing = Task.Factory.StartNew(() => read.Run(write), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
             try
             {
                 while (await read.Next(cancellationToken).ConfigureAwait(false) is { } chunk)
@@ -221,7 +235,6 @@ internal static class ByteSource
         async IAsyncEnumerable<ReadOnlyMemory<byte>> Read([EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var source = ReadFailure.ValueOrThrow(await factory(cancellationToken).ConfigureAwait(false));
-            cancellationToken.ThrowIfCancellationRequested();
             await foreach (var chunk in source.Chunks.WithCancellation(cancellationToken).ConfigureAwait(false))
             {
                 yield return chunk;
@@ -270,17 +283,17 @@ internal static class ByteSource
                 }
                 else
                 {
-                    resource.Dispose();
+                    resource?.Dispose();
                 }
             }
         }
     }
 
     /// <summary>A source whose every read fails with <paramref name="error"/>. It has no length.</summary>
-    /// <param name="error">The error of every read.</param>
+    /// <param name="error">The error of every read. It is not empty.</param>
     public static IByteSource Failed(string error)
     {
-        ArgumentNullException.ThrowIfNull(error);
+        ArgumentException.ThrowIfNullOrEmpty(error);
 
         return Defer(_ => Task.FromResult(Result.Failure<IByteSource>(error)));
     }
@@ -315,8 +328,8 @@ internal static class ByteSource
     }
 
     /// <summary>
-    /// A source over an observable of chunks. A read subscribes once and disposes the subscription when it ends by
-    /// any path. An observable cannot be slowed, so the read queues what the observable has pushed and the reader
+    /// A source over an observable of chunks. A read subscribes once, unless its token is already cancelled, and
+    /// disposes the subscription when it ends by any path. An observable cannot be slowed, so the read queues what the observable has pushed and the reader
     /// has not asked for yet: an observable that never waits is held whole. The queue is dropped when the read
     /// ends.
     /// </summary>
@@ -330,6 +343,7 @@ internal static class ByteSource
 
         async IAsyncEnumerable<ReadOnlyMemory<byte>> Read([EnumeratorCancellation] CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var pushed = Channel.CreateUnbounded<ReadOnlyMemory<byte>>(new UnboundedChannelOptions { SingleReader = true });
             using var subscription = chunks.Subscribe(
                 chunk => pushed.Writer.TryWrite(chunk),

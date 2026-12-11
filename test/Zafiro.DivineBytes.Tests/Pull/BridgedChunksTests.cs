@@ -55,6 +55,22 @@ public class BridgedChunksTests
     }
 
     [Fact]
+    public async Task A_read_whose_token_is_already_cancelled_does_not_subscribe()
+    {
+        var subscribed = false;
+        var source = RxByteSource.FromByteObservable(Observable.Defer(() =>
+        {
+            subscribed = true;
+            return Observable.Return<byte[]>([1]);
+        }));
+
+        var failure = await Reads.Failure(source, new CancellationToken(canceled: true));
+
+        Assert.IsAssignableFrom<OperationCanceledException>(failure);
+        Assert.False(subscribed);
+    }
+
+    [Fact]
     public async Task A_read_that_stops_early_has_disposed_its_subscription_when_its_await_returns()
     {
         var disposed = false;

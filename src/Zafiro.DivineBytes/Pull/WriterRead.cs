@@ -9,7 +9,8 @@ namespace Zafiro.DivineBytes.Pull;
 /// </summary>
 /// <remarks>
 /// A write waits for a permit and the reader gives one each time it asks, so the queue never holds more than the
-/// chunk the reader is waiting for.
+/// chunk the reader is waiting for. A synchronous write blocks its thread while it waits, which is why the writer
+/// starts on a thread of its own.
 /// </remarks>
 /// <param name="stopped">Cancelled when the read ends: a write that waits, or one that comes later, fails with it.</param>
 internal sealed class WriterRead(CancellationToken stopped)

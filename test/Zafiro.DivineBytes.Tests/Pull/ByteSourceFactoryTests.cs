@@ -23,18 +23,47 @@ public class ByteSourceFactoryTests
         Assert.All(chunks, chunk => Assert.Same(bytes, ArrayOf(chunk)));
     }
 
-    [Fact]
-    public async Task FromString_encodes_a_text_longer_than_a_chunk_also_where_a_chunk_ends_inside_a_character()
+    public static TheoryData<string, string> LongTexts
     {
-        var text = "a" + string.Concat(Enumerable.Repeat("😀€", 40_000));
-        var source = ByteSource.FromString(text);
+        get
+        {
+            var data = new TheoryData<string, string>();
+            foreach (var encoding in new[] { "utf-8", "utf-16", "utf-16BE", "utf-32", "us-ascii", "iso-8859-1" })
+            {
+                data.Add(encoding, "a" + string.Concat(Enumerable.Repeat("\U0001F600\u20AC", 40_000)));
+                data.Add(encoding, new string('a', ByteSource.DefaultChunkSize - 1) + "\U0001F600" + "b");
+                data.Add(encoding, new string('a', ByteSource.DefaultChunkSize / 2 - 1) + "\U0001F600" + "b");
+                data.Add(encoding, new string('a', ByteSource.DefaultChunkSize - 1) + "\uD83D" + "b");
+                data.Add(encoding, new string('a', ByteSource.DefaultChunkSize) + "\uDE00" + "b");
+                data.Add(encoding, new string('\uD83D', 3 * ByteSource.DefaultChunkSize));
+            }
+
+            return data;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(LongTexts))]
+    public async Task FromString_encodes_a_long_text_as_its_encoding_encodes_it_whole(string encodingName, string text)
+    {
+        var encoding = Encoding.GetEncoding(encodingName);
+        var source = ByteSource.FromString(text, encoding);
 
         var chunks = await Reads.Chunks(source);
 
-        Assert.Equal(Encoding.UTF8.GetBytes(text), Reads.Bytes(chunks));
-        Assert.Equal(Encoding.UTF8.GetByteCount(text), source.Length.Value);
-        Assert.True(chunks.Count > 1);
+        Assert.Equal(encoding.GetBytes(text), Reads.Bytes(chunks));
+        Assert.Equal(encoding.GetByteCount(text), source.Length.Value);
         Assert.All(chunks, chunk => Assert.InRange(chunk.Length, 1, ByteSource.DefaultChunkSize));
+    }
+
+    [Fact]
+    public async Task FromString_fills_its_chunks()
+    {
+        var source = ByteSource.FromString(new string('a', 2 * ByteSource.DefaultChunkSize + 1));
+
+        var chunks = await Reads.Chunks(source);
+
+        Assert.Equal([ByteSource.DefaultChunkSize, ByteSource.DefaultChunkSize, 1], chunks.Select(chunk => chunk.Length));
     }
 
     [Fact]
@@ -47,6 +76,44 @@ public class ByteSourceFactoryTests
 
         Assert.Equal(Encoding.Unicode.GetBytes(text), read);
         Assert.Equal(read.LongLength, source.Length.Value);
+    }
+
+    [Fact]
+    public async Task FromWriter_serves_more_reads_of_a_writer_that_writes_synchronously_than_the_pool_has_threads()
+    {
+        ThreadPool.GetMinThreads(out var poolThreads, out _);
+        byte[] piece = [1, 2, 3];
+        var source = ByteSource.FromWriter((destination, _) =>
+        {
+            Enumerable.Range(0, 20).ToList().ForEach(_ => destination.Write(piece));
+            return Task.FromResult(Result.Success());
+        });
+
+        var reads = await Task.WhenAll(Enumerable.Range(0, 4 * poolThreads).Select(_ => Reads.All(source)));
+
+        Assert.All(reads, read => Assert.Equal(60, read.Length));
+    }
+
+    [Fact]
+    public async Task Using_does_not_use_a_resource_that_arrives_once_the_read_is_cancelled()
+    {
+        var probe = new Probe("content", opensWhenLetOpen: true);
+        var used = false;
+        var source = ByteSource.Using(probe.OpenLeaseAsync, lease =>
+        {
+            used = true;
+            return lease.Content;
+        });
+        using var cancellation = new CancellationTokenSource();
+
+        var read = Reads.Failure(source, cancellation.Token);
+        cancellation.Cancel();
+        probe.LetOpen();
+        var failure = await read;
+
+        Assert.IsAssignableFrom<OperationCanceledException>(failure);
+        Assert.False(used);
+        Assert.Equal(1, probe.Released);
     }
 
     [Fact]
@@ -157,6 +224,7 @@ public class ByteSourceFactoryTests
         Assert.Throws<ArgumentNullException>(() => ByteSource.Using<Stream>(null!, _ => source));
         Assert.Throws<ArgumentNullException>(() => ByteSource.Using<Stream>(_ => Task.FromResult(Result.Success(Stream.Null)), null!));
         Assert.Throws<ArgumentNullException>(() => ByteSource.Failed(null!));
+        Assert.Throws<ArgumentException>(() => ByteSource.Failed(""));
         Assert.Throws<ArgumentNullException>(() => ByteSource.FromChunks(null!));
         Assert.Throws<ArgumentOutOfRangeException>(() => source.WithLength(-1));
     }

@@ -53,7 +53,8 @@ public sealed class Probe(string text, bool failsAfterTheFirstChunk = false, boo
     public async Task<Result<Lease>> OpenLeaseAsync(CancellationToken cancellationToken)
     {
         await mayOpen.Task;
-        return new Lease(() => new ContentStream(Content, failsAfterTheFirstChunk, () => { }, CountRead), Open());
+        Interlocked.Increment(ref opened);
+        return new Lease(() => new ContentStream(Content, failsAfterTheFirstChunk, () => { }, CountRead), () => Interlocked.Increment(ref released));
     }
 
     /// <summary>
@@ -151,7 +152,10 @@ public sealed class Probe(string text, bool failsAfterTheFirstChunk = false, boo
         };
     }
 
-    /// <summary>A disposable that is not the stream its content is read from.</summary>
+    /// <summary>
+    /// A disposable that is not the stream its content is read from. Every disposal counts as a release, so a
+    /// lease disposed twice shows as more releases than opens.
+    /// </summary>
     public sealed class Lease(Func<Stream> open, Action release) : IDisposable
     {
         public IByteSource Content => ByteSource.FromStreamFactory(open, chunkSize: ChunkSize);

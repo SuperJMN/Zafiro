@@ -6,20 +6,22 @@ namespace Zafiro.DivineBytes.Pull.Tests;
 public class HashTests
 {
     private const string Text = "The quick brown fox jumps over the lazy dog";
+    private const string Sha256OfText = "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592";
+    private const uint Crc32OfText = 0x414FA339u;
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(10);
 
     public static TheoryData<Named<(string Text, string Sha256)>> Sha256Vectors => new(
     [
         new Named<(string, string)>("empty", ("", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")),
         new Named<(string, string)>("abc", ("abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")),
-        new Named<(string, string)>("the fox", (Text, "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592")),
+        new Named<(string, string)>("the fox", (Text, Sha256OfText)),
     ]);
 
     public static TheoryData<Named<(string Text, uint Crc32)>> Crc32Vectors => new(
     [
         new Named<(string, uint)>("empty", ("", 0u)),
         new Named<(string, uint)>("the check string", ("123456789", 0xCBF43926u)),
-        new Named<(string, uint)>("the fox", (Text, 0x414FA339u)),
+        new Named<(string, uint)>("the fox", (Text, Crc32OfText)),
     ]);
 
     [Theory]
@@ -124,5 +126,69 @@ public class HashTests
         Assert.Equal((await source.Crc32()).Value, both.Value.Item2);
     }
 
+    [Fact]
+    public async Task Overlapping_reads_give_the_hash_of_their_source()
+    {
+        var halves = new HalvesWithAGate(reads: 4);
+
+        var hashes = new[] { halves.Source.Sha256(), halves.Source.Sha256() };
+        var values = new[] { halves.Source.Crc32(), halves.Source.Crc32() };
+        await halves.AllWait.WaitAsync(Guard);
+        halves.Open();
+
+        Assert.All(await Task.WhenAll(hashes).WaitAsync(Guard), hash => Assert.Equal(Sha256OfText, Convert.ToHexString(hash.Value).ToLowerInvariant()));
+        Assert.All(await Task.WhenAll(values).WaitAsync(Guard), crc => Assert.Equal(Crc32OfText, crc.Value));
+    }
+
+    [Fact]
+    public async Task A_cancelled_read_leaves_the_hash_of_an_overlapping_read_as_it_is()
+    {
+        var halves = new HalvesWithAGate(reads: 4);
+        using var cancellation = new CancellationTokenSource();
+
+        var cancelledHash = halves.Source.Sha256(cancellation.Token);
+        var cancelledCrc = halves.Source.Crc32(cancellation.Token);
+        var hash = halves.Source.Sha256();
+        var crc = halves.Source.Crc32();
+        await halves.AllWait.WaitAsync(Guard);
+        cancellation.Cancel();
+        halves.Open();
+
+        Assert.True((await cancelledHash.WaitAsync(Guard)).IsFailure);
+        Assert.True((await cancelledCrc.WaitAsync(Guard)).IsFailure);
+        Assert.Equal(Sha256OfText, Convert.ToHexString((await hash.WaitAsync(Guard)).Value).ToLowerInvariant());
+        Assert.Equal(Crc32OfText, (await crc.WaitAsync(Guard)).Value);
+    }
+
     private static IByteSource StreamSource(Probe probe) => ByteSource.FromStreamFactory(probe.OpenStream, chunkSize: Probe.ChunkSize);
+
+    /// <summary>
+    /// A source of <see cref="Text"/> in two halves, whose every read waits between them, whatever its token says,
+    /// until the test opens the gate; <see cref="AllWait"/> ends once <c>reads</c> reads wait there.
+    /// </summary>
+    private sealed class HalvesWithAGate(int reads)
+    {
+        private readonly TaskCompletionSource gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource allWait = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int waiting;
+
+        public IByteSource Source => ByteSource.FromChunks(_ => Halves());
+
+        public Task AllWait => allWait.Task;
+
+        public void Open() => gate.TrySetResult();
+
+        private async IAsyncEnumerable<ReadOnlyMemory<byte>> Halves()
+        {
+            var bytes = Encoding.UTF8.GetBytes(Text);
+            yield return bytes[..20];
+            if (Interlocked.Increment(ref waiting) == reads)
+            {
+                allWait.TrySetResult();
+            }
+
+            await gate.Task;
+            yield return bytes[20..];
+        }
+    }
 }

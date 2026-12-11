@@ -123,6 +123,9 @@ public class ByteSourceContractTests
         new("Using whose acquisition fails", 0, _ => ByteSource.Using(
             _ => Task.FromResult(Result.Failure<Probe.Lease>(Probe.Failure)),
             lease => lease.Content)),
+        new("Using whose acquisition throws", 0, _ => ByteSource.Using<Probe.Lease>(
+            _ => throw new IOException(Probe.Failure),
+            lease => lease.Content)),
         new("Using whose use throws", 1, probe => ByteSource.Using(
             probe.OpenLeaseAsync,
             _ => throw new IOException(Probe.Failure))),

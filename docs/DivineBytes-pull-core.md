@@ -349,8 +349,11 @@ IAsyncEnumerable<string> Lines(this IByteSource source, Encoding? encoding = nul
 `IAsyncEnumerable<T>`. Users pass the token to the terminal
 (`Run(sink, token)`, `WriteTo(stream, token)`), which hands it down; an
 operator hands the token it gets to its upstream. `FromAsyncStreamFactory`,
-`Defer`, `Using` and `FromWriter` pass it to the user's delegate. A cancelled
-terminal returns a failed `Result`, after the release.
+`Defer`, `Using` and `FromWriter` pass it to the user's delegate. Once the
+token is cancelled, the next step of a read ends it as cancelled, also when
+what that step waited for (a stream that ignores its token) returns a chunk:
+every pull source checks it after each step, in one place (`ChunkSource`).
+A cancelled terminal returns a failed `Result`, after the release.
 
 **Failures.** Inside the carrier a failed read throws from `MoveNextAsync`.
 Only operator authors see that; users get a `Result` from every terminal.
@@ -682,6 +685,10 @@ Per chunk, on the default 64 KiB chunks:
 | Operator that builds chunks (`Compressed`, `Rechunk`, `Encode`, `Decode`) | one array per chunk it yields; the buffer `Encode` (and so `Compressed`) writes into is allocated once per read | none of its own |
 | Terminal (`WriteTo`, `Run`) | none | one `WriteAsync` |
 | `ReadAll` | the result, once, sized from `Length` when known | none |
+
+Every source adds the iterator that checks the token after each step (section
+7): one more `MoveNextAsync` per chunk and one more enumerator per read, at
+each stage.
 
 Per read: one enumerator per stage, a linked `CancellationTokenSource`
 in `Timeout`, and a thread in `FromWriter`. The writer starts on a thread of

@@ -41,6 +41,7 @@ public class WriteToTests
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
+    [InlineData(6)]
     public async Task A_failing_write_is_the_failure_once_the_source_is_released_and_nothing_is_written_after_it(int failingWrite)
     {
         var probe = new Probe(Text);
@@ -65,6 +66,35 @@ public class WriteToTests
         Assert.Contains(Probe.Failure, result.Error);
         Assert.Equal(probe.Content[..Probe.ChunkSize], destination.ToArray());
         Assert.Equal(1, probe.Released);
+    }
+
+    [Fact]
+    public async Task A_source_that_fails_while_it_opens_is_the_failure_once_what_it_opened_is_released()
+    {
+        var probe = new Probe(Text);
+        using var destination = new MemoryStream();
+
+        var result = await ByteSource.Using(probe.OpenLeaseAsync, _ => throw new IOException(Probe.Failure)).WriteTo(destination).WaitAsync(Guard);
+
+        Assert.Equal(Probe.Failure, result.Error);
+        Assert.Empty(destination.ToArray());
+        Assert.Equal((1, 1), (probe.Opened, probe.Released));
+    }
+
+    [Fact]
+    public async Task A_write_cancelled_while_the_source_waits_is_the_failure_once_the_source_is_released()
+    {
+        var gate = new Gate();
+        using var destination = new MemoryStream();
+        using var cancellation = new CancellationTokenSource();
+
+        var writing = ByteSource.FromStreamFactory(() => gate).WriteTo(destination, cancellation.Token);
+        await gate.Waiting.WaitAsync(Guard);
+        cancellation.Cancel();
+        var result = await writing.WaitAsync(Guard);
+
+        Assert.True(result.IsFailure);
+        Assert.True(gate.Disposed);
     }
 
     [Fact]
@@ -269,6 +299,19 @@ public class WriteToPathTests : IDisposable
 
         Assert.True(result.IsSuccess);
         Assert.Equal([1, 2, 3], await File.ReadAllBytesAsync(path));
+    }
+
+    [Fact]
+    public async Task A_path_that_is_a_directory_fails_and_leaves_the_directory_as_it_was()
+    {
+        var path = InDirectory("a-directory");
+        Directory.CreateDirectory(path);
+
+        var result = await ByteSource.FromBytes([1, 2, 3]).WriteTo(path).WaitAsync(Guard);
+
+        Assert.True(result.IsFailure);
+        Assert.Empty(Directory.GetFileSystemEntries(path));
+        Assert.Equal([path], Directory.GetFileSystemEntries(directory));
     }
 
     [Fact]

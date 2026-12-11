@@ -43,6 +43,24 @@ public class RxAdapterTests
     }
 
     [Fact]
+    public async Task FirstAsync_over_ToObservable_merged_with_an_observable_slow_to_subscribe_opens_only_the_first_part()
+    {
+        var probe = new Probe(Text);
+        var joined = ByteSource.Concat(Part(probe, ..12), Part(probe, 12..));
+        var slowToSubscribe = Observable.Defer(() =>
+        {
+            SpinWait.SpinUntil(() => probe.Opened > 0, TimeSpan.FromMilliseconds(100));
+            return Observable.Never<ReadOnlyMemory<byte>>();
+        });
+
+        var first = await joined.ToObservable().Merge(slowToSubscribe).FirstAsync().ToTask().WaitAsync(Guard);
+
+        Assert.Equal(probe.Content[..Probe.ChunkSize], first.ToArray());
+        Assert.Equal(1, probe.Opened);
+        Assert.Equal(1, probe.Reads);
+    }
+
+    [Fact]
     public async Task Disposing_a_subscription_to_ToObservable_releases_the_source()
     {
         var gate = new Gate();

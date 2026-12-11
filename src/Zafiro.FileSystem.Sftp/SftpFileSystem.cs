@@ -28,7 +28,7 @@ public class SftpFileSystem : IZafiroFileSystem
 
     public static Path FromFileSystemToPath(string path)
     {
-        return path.StartsWith("/") ? path[1..] : path;
+        return path;
     }
 
     public IObservable<byte> GetFileContents(Path path)

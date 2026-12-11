@@ -50,7 +50,7 @@ public class FileSystem : IMutableFileSystem
         get
         {
             var folderPath = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            return OperatingSystem.IsWindows() ? FromWindows(folderPath) : folderPath[1..];
+            return OperatingSystem.IsWindows() ? FromWindows(folderPath) : folderPath;
         }
     }
 

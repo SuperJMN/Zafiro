@@ -55,6 +55,21 @@ public class ContainerWriteToTests : IDisposable
     }
 
     [Fact]
+    public async Task A_nested_subcontainer_named_by_an_absolute_path_fails_and_writes_nothing()
+    {
+        var absolute = global::System.IO.Path.Combine(workspace, "abs");
+        var tree = new RootContainer(
+            [File("inside.txt")],
+            [new Container("a", new Container(absolute, File("file.txt")))]);
+
+        var result = await tree.WriteTo(Target);
+
+        Assert.True(result.IsFailure);
+        Assert.Contains($"'a/{absolute}/file.txt'", result.Error);
+        Assert.Empty(FilesInWorkspace());
+    }
+
+    [Fact]
     public async Task A_nested_tree_whose_names_resolve_inside_is_written_in_full()
     {
         var tree = new RootContainer(

@@ -58,7 +58,7 @@ public static class ContainerExtensions
             return Result.Failure(destinations.Error);
         }
 
-        var outside = destinations.Value.Where(d => !d.IsInside).Select(d => $"'{d.Resource.FullPath()}'").ToList();
+        var outside = destinations.Value.Where(d => !d.IsInside).Select(d => $"'{d.Name}'").ToList();
         if (outside.Any())
         {
             return Result.Failure($"These resources would be written outside '{path}': {string.Join(", ", outside)}");
@@ -76,14 +76,22 @@ public static class ContainerExtensions
         var target = global::System.IO.Path.GetFullPath(path);
         var root = global::System.IO.Path.EndsInDirectorySeparator(target) ? target : target + global::System.IO.Path.DirectorySeparatorChar;
 
-        return container.ResourcesWithPathsRecursive()
-            .Select(resource =>
+        return NamedResources(container, [])
+            .Select(entry =>
             {
-                var destination = global::System.IO.Path.GetFullPath(global::System.IO.Path.Combine(root, resource.FullPath()));
-                return new Destination(resource, destination, destination.Length > root.Length && destination.StartsWith(root, StringComparison.Ordinal));
+                var destination = global::System.IO.Path.GetFullPath(global::System.IO.Path.Combine([root, ..entry.Names]));
+                return new Destination(entry.Resource, string.Join('/', entry.Names), destination, destination.Length > root.Length && destination.StartsWith(root, StringComparison.Ordinal));
             })
             .ToList();
     }
 
-    private sealed record Destination(INamedByteSourceWithPath Resource, string Path, bool IsInside);
+    // Each resource with the names of its containers and its own as they are, not parsed into a Path, which drops the
+    // empty segments and so the root of a rooted name.
+    private static IEnumerable<(INamedByteSource Resource, string[] Names)> NamedResources(IContainer container, string[] names)
+    {
+        return container.Resources.Select(resource => (resource, (string[])[..names, resource.Name]))
+            .Concat(container.Subcontainers.SelectMany(subcontainer => NamedResources(subcontainer, [..names, subcontainer.Name])));
+    }
+
+    private sealed record Destination(INamedByteSource Resource, string Name, string Path, bool IsInside);
 }

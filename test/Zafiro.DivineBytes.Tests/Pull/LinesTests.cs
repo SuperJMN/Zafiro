@@ -38,15 +38,47 @@ public class LinesTests
         Assert.Equal(ReaderLines(bytes, Encoding.UTF8), lines);
     }
 
-    [Fact]
-    public async Task Decodes_with_the_encoding_it_is_given()
+    public static TheoryData<Encoding, int> EncodingsInChunks => new()
     {
-        var bytes = Encoding.Unicode.GetBytes("ñandú\r\nüber");
-        var source = ByteSource.FromStreamFactory(() => new MemoryStream(bytes), chunkSize: 3);
+        { Encoding.UTF8, 1 },
+        { Encoding.Unicode, 1 },
+        { Encoding.BigEndianUnicode, 1 },
+        { Encoding.UTF32, 1 },
+        { Encoding.UTF32, 3 },
+    };
 
-        var lines = await All(source.Lines(Encoding.Unicode));
+    [Theory]
+    [MemberData(nameof(EncodingsInChunks))]
+    public async Task Decodes_with_its_encoding_and_skips_its_preamble_however_the_chunks_split_it(Encoding encoding, int chunkSize)
+    {
+        var bytes = encoding.GetPreamble().Concat(encoding.GetBytes("ñu\r\n€\n")).ToArray();
+        var source = ByteSource.FromStreamFactory(() => new MemoryStream(bytes), chunkSize: chunkSize);
 
-        Assert.Equal(["ñandú", "über"], lines);
+        var lines = await All(source.Lines(encoding));
+
+        Assert.Equal(["ñu", "€"], lines);
+    }
+
+    public static TheoryData<Encoding, int> ForeignPreamblesInChunks => new()
+    {
+        { Encoding.Unicode, 1 },
+        { Encoding.BigEndianUnicode, 1 },
+        { Encoding.UTF32, 1 },
+        { Encoding.UTF32, 2 },
+        { Encoding.UTF32, 3 },
+    };
+
+    [Theory]
+    [MemberData(nameof(ForeignPreamblesInChunks))]
+    public async Task Gives_the_same_lines_however_the_chunks_split_the_preamble_of_another_encoding(Encoding written, int chunkSize)
+    {
+        var bytes = written.GetPreamble().Concat(written.GetBytes("ab\r\ncd")).ToArray();
+        var whole = ByteSource.FromBytes(bytes);
+        var split = ByteSource.FromStreamFactory(() => new MemoryStream(bytes), chunkSize: chunkSize);
+
+        var lines = await All(split.Lines());
+
+        Assert.Equal(await All(whole.Lines()), lines);
     }
 
     [Fact]

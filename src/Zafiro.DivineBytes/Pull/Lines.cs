@@ -11,9 +11,9 @@ internal static partial class ByteSourceExtensions
     /// <c>\r</c>, which it does not include; the last line needs no terminator, and an empty source has no lines.
     /// </summary>
     /// <remarks>
-    /// The bytes are decoded with <paramref name="encoding"/>, UTF-8 when it is null; a byte order mark at the start
-    /// is skipped and chooses the encoding, as <see cref="File.ReadLinesAsync(string, Encoding, CancellationToken)"/>
-    /// does. A line or a character whose bytes span several chunks is joined. A failed read throws from the
+    /// The bytes are decoded with <paramref name="encoding"/>, UTF-8 when it is null. The preamble of that encoding
+    /// at the start is skipped; no other encoding is guessed from the bytes, so the lines do not depend on how the
+    /// source splits them into chunks. A line or a character whose bytes span several chunks is joined. A failed read throws from the
     /// <c>await foreach</c>, and cancelling the token of the enumeration cancels the read; either way, and when the
     /// loop stops early, the source is released before the loop ends.
     /// </remarks>
@@ -30,7 +30,7 @@ internal static partial class ByteSourceExtensions
             var stream = new ChunkStream(source, cancellationToken);
             await using (stream.ConfigureAwait(false))
             {
-                using var reader = new StreamReader(stream, encoding, detectEncodingFromByteOrderMarks: true, bufferSize: -1, leaveOpen: true);
+                using var reader = new StreamReader(stream, encoding, detectEncodingFromByteOrderMarks: false, bufferSize: -1, leaveOpen: true);
                 while (await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
                 {
                     yield return line;

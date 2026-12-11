@@ -60,6 +60,8 @@ failed write, an error of the source, the timeout and cancellation as a failed
 `Result`: it never throws. `WriteTo(path)` writes to a temporary file beside
 the destination and moves it over the destination only once the whole source is
 written: on failure or cancellation the destination is as it was before.
+`WriteTo(IFileInfo)` does the same on the `System.IO.Abstractions` file system
+the `IFileInfo` belongs to, such as a `MockFileSystem`.
 
 For large data, process chunks as they arrive without buffering everything:
 

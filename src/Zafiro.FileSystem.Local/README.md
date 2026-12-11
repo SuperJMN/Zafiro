@@ -30,3 +30,6 @@ code that uses it without touching the disk.
   Linux (the leading `/` is added for you), `C:/Users/me` on Windows, where the
   empty path lists the drives.
 - `GetTemporaryDirectory` creates a new temporary folder each time.
+- `SetContents` replaces a file only once the whole source is written, through
+  a temporary file beside it: on failure or cancellation the file is as it was
+  before.

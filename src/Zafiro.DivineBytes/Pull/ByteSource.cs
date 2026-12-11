@@ -75,31 +75,26 @@ internal static class ByteSource
         {
             var encoder = encoding.GetEncoder();
             var offset = 0;
-            while (offset < text.Length)
+            var completed = false;
+            while (!completed)
             {
-                var chunk = Encode(encoder, text.AsSpan(offset), flush: false, out var encoded);
+                var chunk = Encode(encoder, text.AsSpan(offset), out var encoded, out completed);
                 offset += encoded;
                 if (!chunk.IsEmpty)
                 {
                     yield return chunk;
                 }
             }
-
-            var held = Encode(encoder, ReadOnlySpan<char>.Empty, flush: true, out _);
-            if (!held.IsEmpty)
-            {
-                yield return held;
-            }
         }
 
         // The encoder is given all the text that is left and takes what fits the chunk, so it is the encoder that
-        // decides where a chunk ends, and it keeps what it holds of a character between two chunks. Flushing is a
-        // step of its own, once the text is consumed: it writes what the encoder still holds, such as the
-        // replacement of a high surrogate that ends the text.
-        ReadOnlyMemory<byte> Encode(Encoder encoder, ReadOnlySpan<char> rest, bool flush, out int encoded)
+        // decides where a chunk ends, and it keeps what it holds of a character between two chunks. It may take
+        // the last characters and still hold bytes of them, such as a replacement that did not fit: the read ends
+        // when the encoder says it has written everything, not when the text is consumed.
+        ReadOnlyMemory<byte> Encode(Encoder encoder, ReadOnlySpan<char> rest, out int encoded, out bool completed)
         {
             var chunk = new byte[rest.Length < DefaultChunkSize ? Math.Min(DefaultChunkSize, encoding.GetMaxByteCount(rest.Length)) : DefaultChunkSize];
-            encoder.Convert(rest, chunk, flush, out encoded, out var written, out _);
+            encoder.Convert(rest, chunk, flush: true, out encoded, out var written, out completed);
             return chunk.AsMemory(0, written);
         }
     }

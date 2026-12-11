@@ -36,6 +36,9 @@ public class ByteSourceFactoryTests
                 data.Add(encoding, new string('a', ByteSource.DefaultChunkSize - 1) + "\uD83D" + "b");
                 data.Add(encoding, new string('a', ByteSource.DefaultChunkSize) + "\uDE00" + "b");
                 data.Add(encoding, new string('\uD83D', 3 * ByteSource.DefaultChunkSize));
+                data.Add(encoding, new string('a', ByteSource.DefaultChunkSize) + "\U0001F600");
+                data.Add(encoding, new string('a', ByteSource.DefaultChunkSize - 1) + "\U0001F600");
+                data.Add(encoding, new string('a', ByteSource.DefaultChunkSize) + "\uD83D");
             }
 
             return data;
@@ -54,6 +57,27 @@ public class ByteSourceFactoryTests
         Assert.Equal(encoding.GetBytes(text), Reads.Bytes(chunks));
         Assert.Equal(encoding.GetByteCount(text), source.Length.Value);
         Assert.All(chunks, chunk => Assert.InRange(chunk.Length, 1, ByteSource.DefaultChunkSize));
+    }
+
+    [Fact]
+    public async Task FromString_of_an_empty_text_yields_nothing()
+    {
+        var chunks = await Reads.Chunks(ByteSource.FromString(""));
+
+        Assert.Empty(chunks);
+    }
+
+    [Fact]
+    public async Task FromString_writes_a_replacement_longer_than_what_is_left_of_a_chunk()
+    {
+        var encoding = Encoding.GetEncoding("us-ascii", new EncoderReplacementFallback("<?>"), DecoderFallback.ReplacementFallback);
+        var text = new string('a', ByteSource.DefaultChunkSize - 1) + "\U0001F600";
+        var source = ByteSource.FromString(text, encoding);
+
+        var read = await Reads.All(source);
+
+        Assert.Equal(encoding.GetBytes(text), read);
+        Assert.Equal(read.LongLength, source.Length.Value);
     }
 
     [Fact]

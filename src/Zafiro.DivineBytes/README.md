@@ -68,7 +68,6 @@ released, also when the read fails or is cancelled.
 
 ```csharp
 static readonly Pipe GZip = Pipe.GZip();
-static readonly Pipe Brotli = Pipe.Encode(destination => new BrotliStream(destination, CompressionLevel.Optimal));
 
 IByteSource compressed = source.Through(GZip);                          // a source: nothing is read yet
 Result<long> size = await compressed.Run(Sink.Count, ct);               // one read

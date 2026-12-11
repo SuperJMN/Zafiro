@@ -155,6 +155,21 @@ public class CompressionTests
         Assert.Equal(1, second.Released);
     }
 
+    [Fact]
+    public void A_compression_level_that_does_not_exist_is_refused_when_the_pipe_is_created()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => Pipe.Deflate((CompressionLevel)42));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Pipe.GZip((CompressionLevel)42));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ByteSource.Empty.Compressed((CompressionLevel)42));
+    }
+
+    [Fact]
+    public void Decode_refuses_no_decoder_and_a_chunk_size_that_is_not_positive()
+    {
+        Assert.Throws<ArgumentNullException>(() => Pipe.Decode(null!));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Pipe.Decode(input => input, 0));
+    }
+
     private static IByteSource StreamSource(Probe probe) => ByteSource.FromStreamFactory(probe.OpenStream, chunkSize: Probe.ChunkSize);
 
     private static byte[] Decompress(byte[] compressed, Func<Stream, Stream> decoder)

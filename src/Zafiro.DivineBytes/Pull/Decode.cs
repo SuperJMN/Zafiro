@@ -15,7 +15,9 @@ namespace Zafiro.DivineBytes
         /// the source only as it is read, and reads the stream it returns to its end into a new array per chunk. When
         /// the read ends by any path, that stream is disposed and then the read of the source, so the source is
         /// released also when the decoder leaves its input open. Bytes the decoder cannot decode fail the read. The
-        /// source the pipe gives has no length.
+        /// read ends when the decoder's stream does: what the source holds after the end of the encoded data, or a
+        /// failure it would give there, is not read, and the source is released, as <see cref="Take"/> releases it.
+        /// The source the pipe gives has no length.
         /// </remarks>
         /// <param name="decoder">
         /// Wraps the input it is given in a new stream on every call, which reads from that input only while it is

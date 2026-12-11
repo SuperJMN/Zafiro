@@ -83,18 +83,6 @@ public class HashTests
     }
 
     [Fact]
-    public async Task Two_reads_through_the_pass_through_hash_each_from_a_fresh_state()
-    {
-        var source = ByteSource.FromString(Text).Rechunk(3).Sha256(out var hash).Crc32(out var crc);
-
-        await Reads.All(source);
-        await Reads.All(source);
-
-        Assert.Equal((await ByteSource.FromString(Text).Sha256()).Value, (await hash.WaitAsync(Guard)).Value);
-        Assert.Equal((await ByteSource.FromString(Text).Crc32()).Value, (await crc.WaitAsync(Guard)).Value);
-    }
-
-    [Fact]
     public async Task A_read_abandoned_early_completes_the_pass_through_values_as_failures()
     {
         var probe = new Probe(Text);

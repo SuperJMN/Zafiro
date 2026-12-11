@@ -70,16 +70,20 @@ public class HttpUriContentProviderTests
     [Theory]
     [InlineData("ftp://example.com/file")]
     [InlineData("file:///tmp/file")]
-    public async Task An_unsupported_scheme_fails_at_creation_without_a_request(string uri)
+    [InlineData("/resource")]
+    public async Task An_unsupported_uri_fails_at_creation_without_a_request(string uri)
     {
         var handler = new FakeHandler(_ => Ok(Payload));
         using var client = new HttpClient(handler);
+        var unsupported = new Uri(uri, UriKind.RelativeOrAbsolute);
 
-        var fromProvider = await new HttpUriContentProvider(client).GetByteSourceAsync(new Uri(uri));
-        var fromUri = await ByteSourceUriFactoryMethods.FromUri(new Uri(uri), client);
+        var fromProvider = await new HttpUriContentProvider(client).GetByteSourceAsync(unsupported);
+        var fromUri = await ByteSourceUriFactoryMethods.FromUri(unsupported, client);
+        var withoutClient = await unsupported.FromUri();
 
-        Assert.Contains("Unsupported URI scheme", fromProvider.Error);
-        Assert.Contains("Unsupported URI scheme", fromUri.Error);
+        Assert.Contains("Unsupported URI", fromProvider.Error);
+        Assert.Contains("Unsupported URI", fromUri.Error);
+        Assert.Contains("Unsupported URI", withoutClient.Error);
         Assert.Equal(0, handler.Requests);
     }
 

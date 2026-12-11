@@ -42,10 +42,13 @@ public class HttpUriContentProvider : IUriContentProvider, IDisposable
     /// when the subscription completes, fails or is disposed. <see cref="IByteSource.Length"/> is empty, since the
     /// length is known only once a request is answered. The source reads with this provider's client: a provider
     /// built without one disposes it with itself, after which its sources fail when they are read.
+    /// Known gap: a response that arrives after its subscription was disposed is not disposed yet, as
+    /// <see cref="ByteSource.FromAsyncStreamFactory(Func{Task{Stream}}, int)"/> says.
     /// </remarks>
     /// <param name="uri">The HTTP or HTTPS URI of the content.</param>
     /// <param name="cancellationToken">Not used: creating the source does no I/O. Cancel a read with the token of that read.</param>
-    /// <returns>The source, or a failure when the scheme of <paramref name="uri"/> is not HTTP or HTTPS.</returns>
+    /// <returns>The source, or a failure when <paramref name="uri"/> is not an absolute HTTP or HTTPS URI.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="uri"/> is null.</exception>
     public Task<Result<IByteSource>> GetByteSourceAsync(Uri uri, CancellationToken cancellationToken = default)
     {
         return Task.FromResult(HttpByteSource.Supports(uri).Map(supported => HttpByteSource.Create(supported, httpClient)));

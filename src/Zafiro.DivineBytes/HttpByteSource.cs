@@ -7,9 +7,16 @@ namespace Zafiro.DivineBytes;
 /// <summary>The byte sources over the content of an HTTP or HTTPS URI.</summary>
 internal static class HttpByteSource
 {
-    /// <summary>Checks, without any I/O, that the URI is one these sources can download.</summary>
+    /// <summary>Checks, without any I/O, that the URI is an absolute one these sources can download.</summary>
     public static Result<Uri> Supports(Uri uri)
     {
+        ArgumentNullException.ThrowIfNull(uri);
+
+        if (!uri.IsAbsoluteUri)
+        {
+            return Result.Failure<Uri>($"Unsupported URI: {uri}. Only absolute HTTP and HTTPS URIs are supported.");
+        }
+
         return uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps
             ? Result.Success(uri)
             : Result.Failure<Uri>($"Unsupported URI scheme: {uri.Scheme}. Only HTTP and HTTPS are supported.");

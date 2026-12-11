@@ -37,6 +37,19 @@ public class LocalFileTests
     }
 
     [Fact]
+    public async Task The_file_info_shows_the_new_file_after_a_successful_write()
+    {
+        var file = File();
+        var before = file.FileInfo.Length;
+
+        var result = await file.SetContents(ByteSource.FromBytes([1, 2, 3]), null).WaitAsync(Guard);
+
+        result.IsSuccess.Should().BeTrue();
+        before.Should().Be(Previous.Length);
+        file.FileInfo.Length.Should().Be(3);
+    }
+
+    [Fact]
     public async Task A_source_that_fails_midway_keeps_the_previous_content_and_leaves_no_other_file()
     {
         var failing = new ByteSource(Observable.Return(new byte[] { 1, 2, 3 }).Concat(Observable.Throw<byte[]>(new IOException("boom"))));

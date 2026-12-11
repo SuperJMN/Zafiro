@@ -160,17 +160,22 @@ public static class ByteSourceExtensions
     /// </summary>
     /// <remarks>
     /// The temporary file, the move and the delete go through <see cref="IFileSystemInfo.FileSystem"/> of
-    /// <paramref name="destination"/>, so a <c>MockFileSystem</c> is written and the disk is not. The remarks of the
-    /// path overload apply.
+    /// <paramref name="destination"/>, so a <c>MockFileSystem</c> is written and the disk is not. When the result
+    /// arrives, <paramref name="destination"/> has been refreshed, as <see cref="FileInfo.Create"/> does: its
+    /// <c>Exists</c>, <c>Length</c> and <c>Attributes</c> show the file as it is then. The remarks of the path
+    /// overload apply.
     /// </remarks>
-    public static Task<Result> WriteTo(this IByteSource byteSource, IFileInfo destination, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
+    public static async Task<Result> WriteTo(this IByteSource byteSource, IFileInfo destination, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
     {
         if (destination == null)
         {
             throw new ArgumentNullException(nameof(destination));
         }
 
-        return WriteToFile(destination.FileSystem, destination.FullName, stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken));
+        var written = await WriteToFile(destination.FileSystem, destination.FullName, stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken))
+            .ConfigureAwait(false);
+        destination.Refresh();
+        return written;
     }
 
     /// <summary>

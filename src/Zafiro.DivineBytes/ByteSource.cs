@@ -453,6 +453,32 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
         return Pull.ByteSource.Using(acquire, use, length);
     }
 
+    /// <summary>
+    /// Creates a source over an observable of chunks, for whoever has the content only as Rx. A read subscribes once,
+    /// unless its token is already cancelled, and disposes the subscription when it ends by any path; an
+    /// <c>OnError</c> fails the read.
+    /// </summary>
+    /// <remarks>
+    /// An observable cannot be slowed, so a read queues, without a limit, what the observable has pushed and the
+    /// reader has not asked for yet: the bound of what it holds is the content, and an observable that never waits
+    /// is held whole. The queue is dropped when the read ends.
+    /// <para>
+    /// Disposing a subscription does not wait for what the observable acquired to be released, so a read that stops
+    /// before the observable has completed returns once the subscription is disposed, not once the observable has
+    /// released what it acquired.
+    /// </para>
+    /// <para><inheritdoc cref="FromChunks" path="/remarks/node()" /></para>
+    /// </remarks>
+    /// <param name="chunks">
+    /// A cold observable: every subscription yields the whole content, releases what it acquired when it is
+    /// disposed, and never writes a memory it has pushed.
+    /// </param>
+    /// <param name="length">The number of bytes of every read, when it is known without subscribing. It is not checked.</param>
+    public static IByteSource FromObservable(IObservable<ReadOnlyMemory<byte>> chunks, Maybe<long> length = default)
+    {
+        return Pull.ByteSource.FromObservable(chunks, length);
+    }
+
     /// <summary>Creates a source whose every read fails with <paramref name="error"/>. It has no length.</summary>
     /// <param name="error">The error of every read. It is not empty.</param>
     public static IByteSource Failed(string error)

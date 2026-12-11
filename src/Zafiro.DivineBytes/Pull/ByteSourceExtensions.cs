@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 namespace Zafiro.DivineBytes.Pull;
 
 /// <summary>The operators and edges of the pull core over <see cref="IByteSource"/>. Internal until the cut (#185).</summary>
-internal static class ByteSourceExtensions
+internal static partial class ByteSourceExtensions
 {
     /// <summary>
     /// The same bytes with a stated <see cref="IByteSource.Length"/>, which every read checks: a read fails at the

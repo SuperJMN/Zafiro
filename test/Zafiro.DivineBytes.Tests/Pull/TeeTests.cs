@@ -121,7 +121,7 @@ public class TeeTests
     public async Task A_sink_that_ends_early_does_not_stop_the_read_and_gives_its_value()
     {
         var probe = new Probe(Text);
-        var source = StreamSource(probe).Tee(Pipelines.First(4).Into(Pipelines.Collect), out var seen);
+        var source = StreamSource(probe).Tee(Pipe.Take(4).Into(Pipelines.Collect), out var seen);
 
         var passed = await Reads.All(source);
 

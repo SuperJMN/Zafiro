@@ -16,7 +16,7 @@ namespace Zafiro.DivineBytes.Pull;
 /// <c>DisposeAsync</c> of the enumerator completes once what the read acquired is released. A failed read throws
 /// from <c>MoveNextAsync</c>. No source yields an empty chunk, and none writes a chunk again once it has yielded it.
 /// </remarks>
-internal static class ByteSource
+internal static partial class ByteSource
 {
     /// <summary>The size of the chunks of a source that is not told another one: 64 KiB.</summary>
     public const int DefaultChunkSize = 64 * 1024;

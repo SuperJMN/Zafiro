@@ -12,7 +12,7 @@ namespace Zafiro.DivineBytes;
 /// it can be kept in a static field. Applying a pipe does no work; every read of the source it gives is a read of
 /// the source it was given.
 /// </remarks>
-public sealed class Pipe
+public sealed partial class Pipe
 {
     private readonly Func<IByteSource, IByteSource> apply;
 

@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using CSharpFunctionalExtensions;
+using Zafiro.CSharpFunctionalExtensions;
 
 namespace Zafiro.Reactive;
 
@@ -33,49 +34,55 @@ int bufferSize = 1_048_576)
     /// Default: zero-copy, high-performance. Requires that the source does NOT mutate or reuse arrays until the write completes.
     /// If in doubt, use <see cref=\"WriteToSafe\"/>.
     /// </summary>
+    /// <remarks>
+    /// Emits one success per chunk written. The first failure ends the sequence as its last item and disposes the
+    /// subscription to the source: a failed write, an error of the source, the read timeout or the cancellation of
+    /// <paramref name="cancellationToken"/>. An empty source emits a single success.
+    /// </remarks>
     public static IObservable<Result> WriteTo(this IObservable<byte[]> source, Stream output, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = default, CancellationToken cancellationToken = default)
-    {
-        scheduler ??= Scheduler.Default;
-        chunkReadTimeout ??= TimeSpan.FromDays(1);
-
-        return source
-            .Timeout(chunkReadTimeout.Value, scheduler)
-            .Select(chunk =>
-                Observable.FromAsync(
-                    () => Result.Try(() => output.WriteAsync(chunk, 0, chunk.Length, cancellationToken)),
-                    scheduler))
-            .Concat()
-            .Catch((TimeoutException te) => Observable.Return(Result.Failure("Timeout reading from source.")))
-            .DefaultIfEmpty(Result.Success());
-    }
+        => source.Write(output, chunk => chunk, chunkReadTimeout, scheduler, cancellationToken);
 
     /// <summary>
     /// Safe variant: performs a per-chunk copy to prevent data corruption when the producer reuses buffers.
+    /// Ends like <see cref="WriteTo(IObservable{byte[]}, Stream, TimeSpan?, IScheduler?, CancellationToken)"/>.
     /// </summary>
     public static IObservable<Result> WriteToSafe(this IObservable<byte[]> source, Stream output, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = default, CancellationToken cancellationToken = default)
-    {
-        scheduler ??= Scheduler.Default;
-        chunkReadTimeout ??= TimeSpan.FromDays(1);
-
-        return source
-            .Timeout(chunkReadTimeout.Value, scheduler)
-            .Select(chunk =>
-            {
-                var copy = chunk.ToArray();
-                return Observable.FromAsync(
-                        () => Result.Try(() => output.WriteAsync(copy, 0, copy.Length, cancellationToken)),
-                        scheduler);
-            })
-            .Concat()
-            .Catch((TimeoutException te) => Observable.Return(Result.Failure("Timeout reading from source.")))
-            .DefaultIfEmpty(Result.Success());
-    }
+        => source.Write(output, chunk => chunk.ToArray(), chunkReadTimeout, scheduler, cancellationToken);
 
     /// <summary>
     /// Alias for zero-copy default.
     /// </summary>
     public static IObservable<Result> WriteToZeroCopy(this IObservable<byte[]> source, Stream output, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = default, CancellationToken cancellationToken = default)
         => source.WriteTo(output, chunkReadTimeout, scheduler, cancellationToken);
+
+    private static IObservable<Result> Write(this IObservable<byte[]> source, Stream output, Func<byte[], byte[]> prepare, TimeSpan? chunkReadTimeout, IScheduler? scheduler, CancellationToken cancellationToken)
+    {
+        scheduler ??= Scheduler.Default;
+        chunkReadTimeout ??= TimeSpan.FromDays(1);
+
+        var readTimeout = Observable.Throw<byte[]>(new TimeoutException("Timeout reading from source."));
+        var cancellation = Observable.Create<Result>(observer =>
+            cancellationToken.Register(() => observer.OnError(new OperationCanceledException(cancellationToken))));
+
+        // Every early end is an OnError, which EndWithFailure turns into the last item.
+        // Defer keeps a token cancelled before the call from subscribing to the source and writing a chunk.
+        return Observable.Defer(() =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return source;
+            })
+            .Timeout(chunkReadTimeout.Value, readTimeout, scheduler)
+            .Select(chunk =>
+            {
+                var data = prepare(chunk);
+                return Observable.FromAsync(ct => output.WriteAsync(data, 0, data.Length, ct), scheduler)
+                    .Select(_ => Result.Success());
+            })
+            .Concat()
+            .TakeUntil(cancellation)
+            .EndWithFailure(error => Result.Failure(error.Message))
+            .DefaultIfEmpty(Result.Success());
+    }
 
     public static async Task<string> ReadToEnd(this Stream stream, Encoding? encoding = null)
     {

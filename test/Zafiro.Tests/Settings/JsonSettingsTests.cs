@@ -54,4 +54,32 @@ public class JsonSettingsTests
             }
         }
     }
+
+    [Fact]
+    public async Task Concurrent_first_reads_and_updates_of_a_new_file_all_succeed()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+
+        try
+        {
+            var store = new JsonSettingsStore();
+
+            // The race needs the first load of each file to overlap, so it is repeated over many new files.
+            var failures = await Task.WhenAll(Enumerable.Range(0, 200).Select(async run =>
+            {
+                using var settings = new JsonSettings<CounterSettings>(Path.Combine(directory, $"{run}.json"), store, () => new CounterSettings(0));
+                var reads = Enumerable.Range(0, 8).Select(_ => Task.Run(() => (Result)settings.Get()));
+                var updates = Enumerable.Range(0, 8).Select(_ => Task.Run(() => settings.Update(current => current with { Value = current.Value + 1 })));
+                var results = await Task.WhenAll(reads.Concat(updates));
+                return results.Count(result => result.IsFailure);
+            }));
+
+            failures.Sum().Should().Be(0);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
 }

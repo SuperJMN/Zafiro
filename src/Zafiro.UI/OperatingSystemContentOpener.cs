@@ -18,13 +18,14 @@ public class OperatingSystemContentOpener : IContentOpener
         return Result.Try(async () =>
         {
             var tempFileName = Path.Combine(Path.GetTempPath(), name);
+            Result written;
             await using (var fileStream = File.Create(tempFileName))
             {
-                await contents.WriteTo(fileStream);
+                written = await contents.WriteTo(fileStream);
             }
 
-            return tempFileName;
-        }).Bind(Open);
+            return written.Map(() => tempFileName);
+        }).Bind(written => written).Bind(Open);
     }
 
     private Result Open(string filename)

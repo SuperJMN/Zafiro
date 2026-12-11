@@ -1,5 +1,6 @@
 using System;
 using System.Reactive;
+using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Threading.Tasks;
 using CSharpFunctionalExtensions;
@@ -148,7 +149,7 @@ public static class ObservableExtensions
             .SelectMany(result => result.IsSuccess
                 ? function(result.Value)
                 : Observable.Return(Result.Failure<K>(result.Error)))
-            .Catch((Exception ex) => Observable.Return(Result.Failure<K>(ex.Message)));
+            .EndWithFailure(ex => Result.Failure<K>(ex.Message));
     }
 
     /// <summary>
@@ -168,7 +169,7 @@ public static class ObservableExtensions
             .SelectMany(result => result.IsSuccess
                 ? function(result.Value)
                 : Observable.Return(Result.Failure(result.Error)))
-            .Catch((Exception ex) => Observable.Return(Result.Failure(ex.Message)));
+            .EndWithFailure(ex => Result.Failure(ex.Message));
     }
 
     /// <summary>
@@ -206,8 +207,60 @@ public static class ObservableExtensions
     public static IObservable<Result<T>> ToResult<T>(this IObservable<T> source, string? errorMessage = null)
     {
         return source.Select(Result.Success)
-            .Catch<Result<T>, Exception>(ex =>
-                Observable.Return(Result.Failure<T>(errorMessage ?? ex.Message)));
+            .EndWithFailure(ex => Result.Failure<T>(errorMessage ?? ex.Message));
+    }
+
+    /// <summary>
+    /// Turns the error of the sequence into its last item, built by <paramref name="failure"/>, emitted only after the
+    /// subscription to the sequence has been disposed, so the source is released before the caller sees the failure.
+    /// Catch would emit the failure first and dispose afterwards.
+    /// </summary>
+    internal static IObservable<T> EndWithFailure<T>(this IObservable<T> source, Func<Exception, T> failure)
+    {
+        return Observable.Create<T>(observer =>
+        {
+            var gate = new object();
+            var subscribed = false;
+            Exception? earlyError = null;
+            var subscription = new SingleAssignmentDisposable();
+
+            void Fail(Exception error)
+            {
+                subscription.Dispose();
+                observer.OnNext(failure(error));
+                observer.OnCompleted();
+            }
+
+            subscription.Disposable = source.Subscribe(
+                observer.OnNext,
+                error =>
+                {
+                    lock (gate)
+                    {
+                        // An error raised while subscribing waits until there is a subscription to dispose.
+                        if (!subscribed)
+                        {
+                            earlyError = error;
+                            return;
+                        }
+                    }
+
+                    Fail(error);
+                },
+                observer.OnCompleted);
+
+            lock (gate)
+            {
+                subscribed = true;
+            }
+
+            if (earlyError != null)
+            {
+                Fail(earlyError);
+            }
+
+            return subscription;
+        });
     }
 
     /// <summary>

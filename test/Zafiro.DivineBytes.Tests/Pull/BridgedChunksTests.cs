@@ -57,6 +57,16 @@ public class BridgedChunksTests
     }
 
     [Fact]
+    public async Task A_read_yields_the_bytes_of_the_source_whatever_its_length_says_as_its_bytes_do()
+    {
+        var source = RxByteSource.FromByteObservable(Observable.Return<byte[]>([1, 2, 3]), 5);
+
+        var run = await source.Run(Sink.ToArray);
+
+        Assert.Equal([1, 2, 3], run.Value);
+    }
+
+    [Fact]
     public async Task A_read_throws_what_the_source_fails_with()
     {
         var source = RxByteSource.FromByteObservable(Observable.Throw<byte[]>(new IOException("the disk failed")));

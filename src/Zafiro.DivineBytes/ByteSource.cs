@@ -389,7 +389,7 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// read acquired is released when its enumerator is disposed, and a chunk is never written again once it is
     /// yielded.
     /// </param>
-    /// <param name="length">The number of bytes of every read, when it is known without reading. It is not checked.</param>
+    /// <param name="length">The number of bytes of every read, when it is known without reading. A read that yields another number of bytes fails.</param>
     public static IByteSource FromChunks(Func<CancellationToken, IAsyncEnumerable<ReadOnlyMemory<byte>>> read, Maybe<long> length = default)
     {
         return Pull.ByteSource.FromChunks(read, length);
@@ -414,7 +414,7 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// <para><inheritdoc cref="FromChunks" path="/remarks/node()" /></para>
     /// </remarks>
     /// <param name="write">Writes the whole content to the stream on every call, and observes the token.</param>
-    /// <param name="length">The number of bytes of every read, when it is known without writing them. It is not checked.</param>
+    /// <param name="length">The number of bytes of every read, when it is known without writing them. A read that yields another number of bytes fails.</param>
     public static IByteSource FromWriter(Func<Stream, CancellationToken, Task<Result>> write, Maybe<long> length = default)
     {
         return Pull.ByteSource.FromWriter(write, length);
@@ -426,7 +426,7 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// </summary>
     /// <inheritdoc cref="FromChunks" path="/remarks" />
     /// <param name="factory">Gives the source to read on every call.</param>
-    /// <param name="length">The number of bytes of every read, when it is known without calling the factory. It is not checked.</param>
+    /// <param name="length">The number of bytes of every read, when it is known without calling the factory. A read that yields another number of bytes fails.</param>
     public static IByteSource Defer(Func<CancellationToken, Task<Result<IByteSource>>> factory, Maybe<long> length = default)
     {
         return Pull.ByteSource.Defer(factory, length);
@@ -447,7 +447,7 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// <typeparam name="T">The type of the resource.</typeparam>
     /// <param name="acquire">Acquires a new resource on every call. The source owns it.</param>
     /// <param name="use">Builds the source to read from the resource.</param>
-    /// <param name="length">The number of bytes of every read, when it is known without acquiring the resource. It is not checked.</param>
+    /// <param name="length">The number of bytes of every read, when it is known without acquiring the resource. A read that yields another number of bytes fails.</param>
     public static IByteSource Using<T>(Func<CancellationToken, Task<Result<T>>> acquire, Func<T, IByteSource> use, Maybe<long> length = default) where T : IDisposable
     {
         return Pull.ByteSource.Using(acquire, use, length);
@@ -473,7 +473,7 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// A cold observable: every subscription yields the whole content, releases what it acquired when it is
     /// disposed, and never writes a memory it has pushed.
     /// </param>
-    /// <param name="length">The number of bytes of every read, when it is known without subscribing. It is not checked.</param>
+    /// <param name="length">The number of bytes of every read, when it is known without subscribing. A read that yields another number of bytes fails.</param>
     public static IByteSource FromObservable(IObservable<ReadOnlyMemory<byte>> chunks, Maybe<long> length = default)
     {
         return Pull.ByteSource.FromObservable(chunks, length);

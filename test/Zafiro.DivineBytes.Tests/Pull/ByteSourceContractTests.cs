@@ -29,6 +29,21 @@ public class ByteSourceContractTests
 
     public static TheoryData<FailingSource> SourcesThatFail => new(AllSourcesThatFail);
 
+    public static TheoryData<StatedLength, int> StatedLengthsOneByteOff
+    {
+        get
+        {
+            var data = new TheoryData<StatedLength, int>();
+            foreach (var stated in AllStatedLengths)
+            {
+                data.Add(stated, -1);
+                data.Add(stated, 1);
+            }
+
+            return data;
+        }
+    }
+
     private static Factory[] AllFactories =>
     [
         new("Empty", 0, true, _ => ByteSource.Empty, Text: ""),
@@ -144,6 +159,21 @@ public class ByteSourceContractTests
         new("Progress whose observer throws", 1, probe => StreamSource(probe).Progress(Observer.Create<long>(_ => throw new IOException(Probe.Failure)))),
         new("FromObservable of an observable that fails", 0, _ => DivineBytes.ByteSource.FromObservable(global::System.Reactive.Linq.Observable.Throw<ReadOnlyMemory<byte>>(new IOException(Probe.Failure)))),
         new("FromObservable of ToObservable of a source that fails", 1, probe => RoundTrip(StreamSource(probe).Append(ByteSource.Failed(Probe.Failure)))),
+    ];
+
+    private static StatedLength[] AllStatedLengths =>
+    [
+        new("FromStreamFactory", (probe, length) => ByteSource.FromStreamFactory(probe.OpenStream, length, Probe.ChunkSize)),
+        new("FromAsyncStreamFactory", (probe, length) => ByteSource.FromAsyncStreamFactory(probe.OpenStreamAsync, length, Probe.ChunkSize)),
+        new("FromWriter", (probe, length) => ByteSource.FromWriter(probe.Write, length)),
+        new("Defer", (probe, length) => ByteSource.Defer(_ => Task.FromResult(Result.Success(StreamSource(probe))), length)),
+        new("Using", (probe, length) => ByteSource.Using(probe.OpenLeaseAsync, lease => lease.Content, length)),
+        new("FromChunks", (probe, length) => ByteSource.FromChunks(probe.ReadChunks, length)),
+        new("FromObservable", (probe, length) => DivineBytes.ByteSource.FromObservable(
+            global::System.Reactive.Linq.Observable.Using(
+                () => (MemoryStream)probe.OpenStream(),
+                stream => global::System.Reactive.Linq.Observable.Return<ReadOnlyMemory<byte>>(stream.ToArray())),
+            length)),
     ];
 
     [Theory]
@@ -358,6 +388,20 @@ public class ByteSourceContractTests
         Assert.False(source.Length.HasValue);
     }
 
+    [Theory]
+    [MemberData(nameof(StatedLengthsOneByteOff))]
+    public async Task A_read_whose_bytes_differ_from_the_stated_length_fails_at_the_terminal_and_releases_what_it_opened(StatedLength factory, int offset)
+    {
+        var probe = new Probe(DefaultText);
+        var length = probe.Content.LongLength + offset;
+
+        var result = await factory.Create(probe, length).ReadAll().WaitAsync(Guard);
+
+        Assert.Contains($"{length}", result.Error);
+        Assert.Equal(1, probe.Opened);
+        Assert.Equal(1, probe.Released);
+    }
+
     [Fact]
     public async Task FromUri_fails_the_read_when_the_request_fails_naming_the_uri()
     {
@@ -403,6 +447,12 @@ public class ByteSourceContractTests
 
     /// <summary>A source whose every read fails with <see cref="Probe.Failure"/>, and the resources one read opens.</summary>
     public sealed record FailingSource(string Name, int OpensPerRead, Func<Probe, IByteSource> Create)
+    {
+        public override string ToString() => Name;
+    }
+
+    /// <summary>A pull factory given a length, which opens one resource per read.</summary>
+    public sealed record StatedLength(string Name, Func<Probe, long, IByteSource> Create)
     {
         public override string ToString() => Name;
     }

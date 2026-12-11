@@ -102,8 +102,10 @@ public static class ByteSource
     public static IByteSource FromBytes(byte[] bytes);
     public static IByteSource FromBytes(ReadOnlyMemory<byte> bytes);
     public static IByteSource FromString(string text, Encoding? encoding = null);
-    public static IByteSource FromStreamFactory(Func<Stream> open, Maybe<long> length = default, int chunkSize = DefaultChunkSize);
-    public static IByteSource FromAsyncStreamFactory(Func<CancellationToken, Task<Stream>> open, Maybe<long> length = default, int chunkSize = DefaultChunkSize);
+    public static IByteSource FromStreamFactory(Func<Stream> open, int chunkSize = DefaultChunkSize);
+    public static IByteSource FromStreamFactory(Func<Stream> open, Maybe<long> length, int chunkSize = DefaultChunkSize);
+    public static IByteSource FromAsyncStreamFactory(Func<CancellationToken, Task<Stream>> open, int chunkSize = DefaultChunkSize);
+    public static IByteSource FromAsyncStreamFactory(Func<CancellationToken, Task<Stream>> open, Maybe<long> length, int chunkSize = DefaultChunkSize);
     public static IByteSource FromUri(Uri uri, HttpClient client);
 
     public static IByteSource FromWriter(Func<Stream, CancellationToken, Task<Result>> write, Maybe<long> length = default);
@@ -138,32 +140,22 @@ public static class ByteSource
 | `FromObservable` | Subscribes once per read and unsubscribes when the read ends by any path. The observable has to keep the contract of section 8: cold, and it never reuses a memory it has pushed. See section 6 for what it buffers. | the `length` given |
 | `FromLines` | Encodes each line followed by `newLine`. Re-readable when `lines` is. | none |
 
-A `length` given to a factory is believed, as today: it becomes the
-`Length` of the source and no read checks it. `WithLength` is the member
-that checks (section 4).
+A `length` given to a factory is checked: the factory returns its source
+through `WithLength` (section 4), so a read that yields another number of
+bytes fails, at the chunk that takes it over the length or at its end when
+it yielded fewer. Clause 4 (section 8) holds by construction wherever a
+caller states a length. The drawback is the one of the owner's approval
+(#177, #176): a caller that states a wrong length today and gets away with
+it starts failing (section 10, "Calls that keep compiling and change
+meaning").
 
-### Proposed amendments, pending the owner's answer
-
-Two changes to the approved sketch are proposed to the owner in the
-[design comment of #177](https://github.com/SuperJMN/Zafiro/issues/177#issuecomment-7631917439).
-They are **not** part of this design until the owner approves them there;
-the signatures and the tables of this document are the sketch's. Both touch
-only what #178 builds, and the first only members that are internal until
-the cut, so an answer that comes later costs a small change.
-
-1. **Keep `FromStreamFactory(open, chunkSize)` as an overload**, as today,
-   and give `FromAsyncStreamFactory` the same one. With the single
-   signature above, `FromStreamFactory(open, 4096)` keeps compiling at the
-   cut and changes meaning: the `int` converts to `Maybe<long>`, so it
-   states a *length* of 4096 where it states a chunk size today (measured
-   with a build). No consumer of the owner makes that call today; a later
-   one would get a wrong `Length` without a warning.
-2. **Check the `length` given to a factory**, with the implementation of
-   `WithLength`: a read that yields another count fails. Clause 4 would
-   then hold by construction wherever a caller states a length, and the
-   call of amendment 1 would fail loudly. Its drawback is the one of
-   decision 6: a caller that states a wrong length today and gets away with
-   it starts failing.
+`FromStreamFactory` and `FromAsyncStreamFactory` have an overload with only
+a `chunkSize`, as `FromStreamFactory` has today, and the `length` of the
+other has no default. `FromStreamFactory(open, 4096)` binds to the chunk
+size, since `int` to `int` is a better conversion than `int` to
+`Maybe<long>`; a `long` or a `Maybe<long>` binds to the length. With one
+signature and an optional length, that call would keep compiling at the cut
+and state a length of 4096.
 
 ## 4. Operators and pipes
 
@@ -392,7 +384,7 @@ of `Zip`, a hand-written enumerator).
 | 1 | **Cold.** Creating a source does no I/O and acquires nothing. Work starts at the first `MoveNextAsync`. | Construction for an async iterator, whose body does not run before. A test per factory stays: a factory can still do work before it builds the iterator. |
 | 2 | **Re-readable.** Every enumeration yields the complete byte sequence; enumerations are independent, also when they overlap. | Tests: two reads in sequence and two overlapping. Nothing enforces that a delegate opens a new stream each time. |
 | 3 | **Scoped resources.** What a read acquires is released when it completes, fails or its enumerator is disposed. | Construction (`await using`, `finally`) for iterators. Tests for `FromWriter`, `Using`, `Timeout` and the part `Concat` is opening when the read is cancelled (the case of #166). |
-| 4 | **`Length`** is known without I/O or absent, and when present equals the bytes of a read. | Construction behind `WithLength`, which checks. Tests for the factories that are given a length and for the computed ones (`Concat`, `Append`, `Take`, `Skip`). |
+| 4 | **`Length`** is known without I/O or absent, and when present equals the bytes of a read. | Construction: a factory given a length returns its source through `WithLength`, which checks. Tests for the factories that are given a length, right and wrong, and for the computed ones (`Concat`, `Append`, `Take`, `Skip`). |
 | 5 | **Chunks are immutable.** A chunk is never written again once it is yielded, by anyone; the consumer may keep it without copying. (Was: the consumer owns the array.) | The type on the consumer's side. A test on the producer's side: keep every chunk of a read, then compare. |
 | 6 | **Errors.** A failed read throws from `MoveNextAsync`; the terminals turn it into a failed `Result`. Creating a source throws only for an invalid argument. | Construction for the terminals, which are all `Run`. Tests per factory that can fail. |
 | 7 | **Release timing.** `DisposeAsync` of the enumerator completes when the release is done, so leaving an `await foreach` means released, and a terminal delivers its result after the release. (Was: disposing a subscription does not wait.) | Construction, for a pull source: `Run` awaits the disposal before it returns. The gated cases of `ReleaseTimingTests` are ported by #183, over pull sources. |
@@ -579,9 +571,9 @@ token may not). **Changed**: same name, another signature or meaning.
 | `ByteSource.FromBytes(byte[], int bufferSize = ...)` | Changed: `FromBytes(byte[])`. No `bufferSize` (`Rechunk` sets a chunk size) and no copy. |
 | `ByteSource.FromString(string)` | Kept, as the call of `FromString(string, Encoding? = null)` without an encoding. |
 | `ByteSource.FromString(string, Encoding?, int bufferSize = ...)` | Changed: `FromString(string, Encoding? = null)`. |
-| `ByteSource.FromStreamFactory(Func<Stream>, Maybe<long>, int bufferSize = ...)` | Kept; the length is optional, the size parameter is `chunkSize` and its default 64 KiB instead of 1 MiB. |
-| `ByteSource.FromStreamFactory(Func<Stream>, int bufferSize = ...)` | Changed: folded into the signature above. `FromStreamFactory(open)` is kept; `FromStreamFactory(open, 4096)` keeps compiling and states a length (section 3, proposed amendment 1). |
-| `ByteSource.FromAsyncStreamFactory(Func<Task<Stream>>, ...)` (2) | Changed: the factory takes the token of the read, `Func<CancellationToken, Task<Stream>>` (`_ => Open()`). |
+| `ByteSource.FromStreamFactory(Func<Stream>, Maybe<long>, int bufferSize = ...)` | Kept; the size parameter is `chunkSize` and its default 64 KiB instead of 1 MiB. The length is checked: a read that yields another number of bytes fails. |
+| `ByteSource.FromStreamFactory(Func<Stream>, int bufferSize = ...)` | Kept, as `FromStreamFactory(Func<Stream>, int chunkSize = DefaultChunkSize)`; the default is 64 KiB instead of 1 MiB. |
+| `ByteSource.FromAsyncStreamFactory(Func<Task<Stream>>, ...)` (2) | Changed: the factory takes the token of the read, `Func<CancellationToken, Task<Stream>>` (`_ => Open()`). The two signatures are the ones of `FromStreamFactory`, and the length is checked. |
 | `ByteSource.FromStream(Stream, ...)` (2, obsolete) | Removed, with no pull counterpart: `FromStreamFactory`. |
 | `ByteSource.FromDisposableAsync` (3) | Replaced by `ByteSource.Using`; a transform that can fail goes inside it as `ByteSource.Defer`. |
 | `ByteSource.Concat` (2) | Kept; `Append` is the fluent form. |
@@ -666,6 +658,7 @@ always:
 | `Retry(n)` | subscribes again and emits the bytes from the start, a second time | reads again and goes on at the byte where it failed |
 | `Finally(action)` | may run before the source is released | runs after the release |
 | `Timeout(time)` | the same limit per chunk; the failure is an `OnError` | the failure is a failed `Result` at the terminal |
+| `ByteSource.FromStreamFactory(open, length)`, `FromAsyncStreamFactory(open, length)`, with a length that is not the content's | believed: a wrong `Length` | a read fails |
 
 The result of such a call is an observable today and a source after the
 cut, so the chain compiles on both sides when it ends in a member that both

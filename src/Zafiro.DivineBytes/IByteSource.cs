@@ -83,10 +83,11 @@ public interface IByteSource : IObservable<byte[]>
     /// only has <see cref="Bytes"/> gets this implementation: each read subscribes to <see cref="Bytes"/> and
     /// disposes that subscription when it ends by any path. It queues the arrays the subscription has pushed and
     /// the consumer has not asked for yet, so it does not slow the source down, and what the subscription acquired
-    /// is released as the contract says of a disposed subscription: eventually.
+    /// is released as the contract says of a disposed subscription: eventually. It does not check
+    /// <see cref="Length"/>, as <see cref="Bytes"/> does not.
     /// </para>
     /// </remarks>
-    IAsyncEnumerable<ReadOnlyMemory<byte>> Chunks => Pull.ByteSource.FromObservable(Bytes.Select(bytes => (ReadOnlyMemory<byte>)bytes), Length).Chunks;
+    IAsyncEnumerable<ReadOnlyMemory<byte>> Chunks => Pull.ByteSource.FromObservable(Bytes.Select(bytes => (ReadOnlyMemory<byte>)bytes)).Chunks;
 
     /// <summary>
     /// Gets the total number of bytes this source will emit when it is known without consuming the source.

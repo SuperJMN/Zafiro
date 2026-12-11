@@ -1,4 +1,5 @@
 using System.Reactive.Linq;
+using System.Reactive.Subjects;
 using System.Reactive.Threading.Tasks;
 using System.Security.Cryptography;
 using System.Text;
@@ -103,7 +104,41 @@ public class HashTests
     {
         var sha = await overload.Sha256(Observable.Empty<byte[]>());
 
-        Assert.Equal(SHA256.HashData(global::System.Array.Empty<byte>()), sha);
+        Assert.Equal(SHA256.HashData([]), sha);
+    }
+
+    [Theory]
+    [MemberData(nameof(Overloads))]
+    public async Task Crc32_is_not_affected_by_a_cancelled_subscription(Overload overload)
+    {
+        var chunks = new Subject<byte[]>();
+        var crc = overload.Crc32(chunks);
+        var cancelled = crc.Subscribe(_ => { });
+        chunks.OnNext([1, 2, 3]);
+        cancelled.Dispose();
+
+        var result = crc.ToTask();
+        chunks.OnNext(HelloWorld);
+        chunks.OnCompleted();
+
+        Assert.Equal(HelloWorldCrc32, await result);
+    }
+
+    [Theory]
+    [MemberData(nameof(Overloads))]
+    public async Task Sha256_is_not_affected_by_a_cancelled_subscription(Overload overload)
+    {
+        var chunks = new Subject<byte[]>();
+        var sha = overload.Sha256(chunks);
+        var cancelled = sha.Subscribe(_ => { });
+        chunks.OnNext([1, 2, 3]);
+        cancelled.Dispose();
+
+        var result = sha.ToTask();
+        chunks.OnNext(HelloWorld);
+        chunks.OnCompleted();
+
+        Assert.Equal(SHA256.HashData(HelloWorld), await result);
     }
 
     private static IObservable<byte[]> AsyncChunks()

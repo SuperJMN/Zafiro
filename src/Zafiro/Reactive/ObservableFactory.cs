@@ -155,12 +155,8 @@ public static class ObservableFactory
 
                 disposed = true;
 
-                if (ended)
-                {
-                    return;
-                }
-
-                release = !starting;
+                // Run releases the resource while it holds the work, and the end of the content once it has ended.
+                release = !ended && !starting;
                 ended |= release;
             }
 
@@ -169,7 +165,7 @@ public static class ObservableFactory
                 Release(PendingRelease.Of(content), null, signal: false);
             }
 
-            // Run releases the resource when the work it holds returns.
+            // Whoever releases the resource may not have finished yet: the code that disposes waits for it.
             PendingRelease.Add(released.Task);
         }
 

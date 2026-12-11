@@ -165,6 +165,32 @@ public class FromDisposableAsyncTests
 
     [Theory]
     [MemberData(nameof(Overloads))]
+    public async Task A_read_cancelled_while_the_resource_is_being_disposed_fails_once_the_disposal_has_finished(Overload overload)
+    {
+        var disposalStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposalFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var finishTheDisposal = new ManualResetEventSlim();
+        var resource = new Resource(() =>
+        {
+            disposalStarted.TrySetResult();
+            finishTheDisposal.Wait();
+            disposalFinished.TrySetResult();
+        });
+        var source = overload.Build(() => Task.FromResult(Result.Success(resource)), Content);
+        using var cancellation = new CancellationTokenSource();
+
+        var read = source.ReadAll(cancellation.Token);
+        var finishedWhenTheResultArrives = read.ContinueWith(_ => disposalFinished.Task.IsCompleted, TaskContinuationOptions.ExecuteSynchronously);
+        await disposalStarted.Task.WaitAsync(Guard);
+        cancellation.Cancel();
+        finishTheDisposal.Set();
+
+        Assert.True((await read.WaitAsync(Guard)).IsFailure);
+        Assert.True(await finishedWhenTheResultArrives);
+    }
+
+    [Theory]
+    [MemberData(nameof(Overloads))]
     public async Task Creating_the_source_creates_no_resource_and_two_reads_create_and_dispose_two(Overload overload)
     {
         var ledger = new Ledger();
@@ -199,7 +225,7 @@ public class FromDisposableAsyncTests
     public sealed class Ledger
     {
         private readonly object gate = new();
-        private readonly List<Task> disposals = [];
+        private readonly List<Task> resources = [];
         private readonly TaskCompletionSource opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource created = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int disposalCount;
@@ -210,7 +236,7 @@ public class FromDisposableAsyncTests
             {
                 lock (gate)
                 {
-                    return disposals.Count;
+                    return resources.Count;
                 }
             }
         }
@@ -225,7 +251,7 @@ public class FromDisposableAsyncTests
             {
                 lock (gate)
                 {
-                    return Task.WhenAll(disposals);
+                    return Task.WhenAll(resources);
                 }
             }
         }
@@ -246,7 +272,7 @@ public class FromDisposableAsyncTests
             var disposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             lock (gate)
             {
-                disposals.Add(disposed.Task);
+                resources.Add(disposed.Task);
             }
 
             created.TrySetResult();

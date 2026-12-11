@@ -181,9 +181,6 @@ public static class ObservableFactory
                 ended |= release;
             }
 
-            // Stops a factory that is still running; a resource it produces anyway is released when it arrives.
-            unsubscription.Cancel();
-
             if (release)
             {
                 Release(PendingRelease.Of(content), null, signal: false);
@@ -191,6 +188,10 @@ public static class ObservableFactory
 
             // Whoever releases the resource may not have finished yet: the code that disposes waits for it.
             PendingRelease.Add(released.Task);
+
+            // Stops a factory that is still running; a resource it produces anyway is released when it arrives.
+            // Last, because a registration that throws makes Cancel throw, after the release is under way.
+            unsubscription.Cancel();
         }
 
         /// <summary>The content ended, or the work of <see cref="Run"/> did: releases the resource and signals the end if there is still a subscriber.</summary>

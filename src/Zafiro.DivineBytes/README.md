@@ -140,10 +140,10 @@ one holding `/`, and `Path.Create` fails on blank input or any empty segment.
   1 MiB by default.
 - **Blocking helpers.** `Array()` and `ToStreamSeekable()` block the calling
   thread; avoid them on a UI thread or inside Rx pipelines.
-- **Zero-copy writes.** `WriteTo` writes chunks as they are; `WriteToSafe`
-  copies each one first. You only need the safe variant for a producer of your
-  own that reuses its buffers: every source this package creates emits fresh
-  arrays.
+- **Zero-copy writes.** `WriteTo` and `WriteToChunked` write chunks as they
+  are: the consumer owns every array a source emits, and a producer never
+  touches one again after `OnNext`. The copying variants, `WriteToSafe` and
+  `WriteToChunkedSafe`, are obsolete.
 - **Unix metadata** (`Zafiro.DivineBytes.Unix`: `ToUnixDirectory`,
   `UnixPermissions`) adds owners and permissions to a container tree. The owners
   and permissions are metadata: a `UnixFile` always has the bytes and length of the source it

@@ -23,24 +23,6 @@ public class WriteSafetyTests
         Assert.Equal(new byte[] { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF }, stream.Written.Single());
     }
 
-    [Fact]
-    public async Task WriteToSafe_defensively_copies_chunks()
-    {
-        var buffer = Enumerable.Range(0, 8).Select(i => (byte)i).ToArray();
-        var source = new ByteSource(Observable.Return(buffer));
-        using var stream = new GateStream();
-
-        var writeTask = source.WriteToSafe(stream);
-
-        Array.Fill(buffer, (byte)0xAA);
-        stream.Release();
-
-        var result = await writeTask;
-
-        Assert.True(result.IsSuccess);
-        Assert.Equal(Enumerable.Range(0, 8).Select(i => (byte)i).ToArray(), stream.Written.Single());
-    }
-
     private sealed class GateStream : Stream
     {
         private readonly List<byte[]> written = new();

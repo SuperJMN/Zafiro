@@ -96,7 +96,8 @@ public static class ByteSourceExtensions
     }
 
     /// <summary>
-    /// Chunked write emitting per-chunk results. Default is zero-copy (fast). For a defensive copy per chunk, use WriteToChunkedSafe.
+    /// Chunked write emitting per-chunk results. Each chunk is written as it is, without copying it: the consumer owns
+    /// every chunk an <see cref="IByteSource"/> emits, as its contract says.
     /// </summary>
     public static IObservable<Result> WriteToChunked(this IByteSource byteSource, Stream destination, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
         => byteSource.Bytes.WriteTo(destination, chunkReadTimeout, scheduler, cancellationToken);
@@ -104,11 +105,13 @@ public static class ByteSourceExtensions
     /// <summary>
     /// Chunked write with defensive copy per chunk (safe for buffer-reusing producers).
     /// </summary>
+    [Obsolete("Use WriteToChunked: the consumer owns every chunk an IByteSource emits, so no copy is needed.")]
     public static IObservable<Result> WriteToChunkedSafe(this IByteSource byteSource, Stream destination, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
         => byteSource.Bytes.WriteToSafe(destination, chunkReadTimeout, scheduler, cancellationToken);
 
     /// <summary>
-    /// Final-result write (default is zero-copy): the result of the first failure, or a success once every chunk is written.
+    /// Final-result write: the result of the first failure, or a success once every chunk is written. Each chunk is
+    /// written as it is, without copying it: the consumer owns every chunk an <see cref="IByteSource"/> emits.
     /// A failed write, an error of the source, the read timeout and cancellation are returned as a failure, never thrown.
     /// </summary>
     /// <remarks>
@@ -128,6 +131,7 @@ public static class ByteSourceExtensions
     /// <summary>
     /// Final-result write with defensive copy per chunk.
     /// </summary>
+    [Obsolete("Use WriteTo: the consumer owns every chunk an IByteSource emits, so no copy is needed.")]
     public static Task<Result> WriteToSafe(this IByteSource byteSource, Stream destination, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
         => byteSource.WriteToChunkedSafe(destination, chunkReadTimeout, scheduler, cancellationToken).LastAsync().ToTask();
 
@@ -151,6 +155,7 @@ public static class ByteSourceExtensions
     /// <see cref="WriteTo(IByteSource, string, TimeSpan?, IScheduler?, CancellationToken)"/> with a defensive copy
     /// per chunk: the destination is replaced only once the whole source is written.
     /// </summary>
+    [Obsolete("Use WriteTo: the consumer owns every chunk an IByteSource emits, so no copy is needed.")]
     public static Task<Result> WriteToSafe(this IByteSource byteSource, string path, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
         => WriteToFile(path, stream => byteSource.WriteToSafe(stream, chunkReadTimeout, scheduler, cancellationToken));
 

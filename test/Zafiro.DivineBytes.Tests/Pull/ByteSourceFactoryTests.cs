@@ -180,6 +180,27 @@ public class ByteSourceFactoryTests
         Assert.True(ended);
     }
 
+    public static TheoryData<Named<Func<byte[], IByteSource>>> StreamFactoriesGivenAnInt => new(
+    [
+        new Named<Func<byte[], IByteSource>>("FromStreamFactory", content => ByteSource.FromStreamFactory(() => new MemoryStream(content), 4096)),
+        new Named<Func<byte[], IByteSource>>("FromAsyncStreamFactory", content => ByteSource.FromAsyncStreamFactory(_ => Task.FromResult<Stream>(new MemoryStream(content)), 4096)),
+    ]);
+
+    [Theory]
+    [MemberData(nameof(StreamFactoriesGivenAnInt))]
+    public async Task A_stream_factory_takes_an_int_after_the_factory_as_the_chunk_size_and_states_no_length(Named<Func<byte[], IByteSource>> factory)
+    {
+        var content = new byte[10_000];
+        Random.Shared.NextBytes(content);
+        var source = factory.Value(content);
+
+        var chunks = await Reads.Chunks(source);
+
+        Assert.Equal([4096, 4096, 1808], chunks.Select(chunk => chunk.Length));
+        Assert.Equal(content, Reads.Bytes(chunks));
+        Assert.False(source.Length.HasValue);
+    }
+
     [Fact]
     public void WithLength_states_the_length()
     {

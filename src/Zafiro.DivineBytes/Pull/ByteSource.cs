@@ -101,12 +101,23 @@ internal static partial class ByteSource
 
     /// <summary>
     /// A source over the streams a function opens. A read calls <paramref name="open"/>, reads that stream to its
+    /// end into a new array per chunk, and disposes it when the read ends by any path. The source has no length.
+    /// </summary>
+    /// <param name="open">Opens a new stream at the start of the content on every call. The source owns the stream.</param>
+    /// <param name="chunkSize">The size of the array of each chunk; a chunk holds what one read of the stream returned.</param>
+    public static IByteSource FromStreamFactory(Func<Stream> open, int chunkSize = DefaultChunkSize)
+    {
+        return FromStreamFactory(open, Maybe<long>.None, chunkSize);
+    }
+
+    /// <summary>
+    /// A source over the streams a function opens. A read calls <paramref name="open"/>, reads that stream to its
     /// end into a new array per chunk, and disposes it when the read ends by any path.
     /// </summary>
     /// <param name="open">Opens a new stream at the start of the content on every call. The source owns the stream.</param>
-    /// <param name="length">The number of bytes of every stream, when it is known without opening one. It is not checked.</param>
+    /// <param name="length">The number of bytes of every stream, when it is known without opening one. A read that yields another number of bytes fails.</param>
     /// <param name="chunkSize">The size of the array of each chunk; a chunk holds what one read of the stream returned.</param>
-    public static IByteSource FromStreamFactory(Func<Stream> open, Maybe<long> length = default, int chunkSize = DefaultChunkSize)
+    public static IByteSource FromStreamFactory(Func<Stream> open, Maybe<long> length, int chunkSize = DefaultChunkSize)
     {
         ArgumentNullException.ThrowIfNull(open);
 
@@ -117,17 +128,30 @@ internal static partial class ByteSource
     /// A source over the streams an asynchronous function opens, such as the body of a request. A read calls
     /// <paramref name="open"/> with its token, reads that stream to its end into a new array per chunk, and
     /// disposes it when the read ends by any path. A stream that arrives once the token is cancelled is disposed
+    /// without being read. The source has no length.
+    /// </summary>
+    /// <param name="open">Opens a new stream at the start of the content on every call. The source owns the stream.</param>
+    /// <param name="chunkSize">The size of the array of each chunk; a chunk holds what one read of the stream returned.</param>
+    public static IByteSource FromAsyncStreamFactory(Func<CancellationToken, Task<Stream>> open, int chunkSize = DefaultChunkSize)
+    {
+        return FromAsyncStreamFactory(open, Maybe<long>.None, chunkSize);
+    }
+
+    /// <summary>
+    /// A source over the streams an asynchronous function opens, such as the body of a request. A read calls
+    /// <paramref name="open"/> with its token, reads that stream to its end into a new array per chunk, and
+    /// disposes it when the read ends by any path. A stream that arrives once the token is cancelled is disposed
     /// without being read.
     /// </summary>
     /// <param name="open">Opens a new stream at the start of the content on every call. The source owns the stream.</param>
-    /// <param name="length">The number of bytes of every stream, when it is known without opening one. It is not checked.</param>
+    /// <param name="length">The number of bytes of every stream, when it is known without opening one. A read that yields another number of bytes fails.</param>
     /// <param name="chunkSize">The size of the array of each chunk; a chunk holds what one read of the stream returned.</param>
-    public static IByteSource FromAsyncStreamFactory(Func<CancellationToken, Task<Stream>> open, Maybe<long> length = default, int chunkSize = DefaultChunkSize)
+    public static IByteSource FromAsyncStreamFactory(Func<CancellationToken, Task<Stream>> open, Maybe<long> length, int chunkSize = DefaultChunkSize)
     {
         ArgumentNullException.ThrowIfNull(open);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(chunkSize);
 
-        return new ChunkSource(Read, length);
+        return Stated(new ChunkSource(Read, Maybe<long>.None), length);
 
         async IAsyncEnumerable<ReadOnlyMemory<byte>> Read([EnumeratorCancellation] CancellationToken cancellationToken)
         {
@@ -182,12 +206,12 @@ internal static partial class ByteSource
     /// </para>
     /// </remarks>
     /// <param name="write">Writes the whole content to the stream on every call, and observes the token.</param>
-    /// <param name="length">The number of bytes of every read, when it is known without writing them. It is not checked.</param>
+    /// <param name="length">The number of bytes of every read, when it is known without writing them. A read that yields another number of bytes fails.</param>
     public static IByteSource FromWriter(Func<Stream, CancellationToken, Task<Result>> write, Maybe<long> length = default)
     {
         ArgumentNullException.ThrowIfNull(write);
 
-        return new ChunkSource(Read, length);
+        return Stated(new ChunkSource(Read, Maybe<long>.None), length);
 
         async IAsyncEnumerable<ReadOnlyMemory<byte>> Read([EnumeratorCancellation] CancellationToken cancellationToken)
         {
@@ -220,12 +244,12 @@ internal static partial class ByteSource
     /// the source it returns; a failed <see cref="Result"/> fails the read.
     /// </summary>
     /// <param name="factory">Gives the source to read on every call.</param>
-    /// <param name="length">The number of bytes of every read, when it is known without calling the factory. It is not checked.</param>
+    /// <param name="length">The number of bytes of every read, when it is known without calling the factory. A read that yields another number of bytes fails.</param>
     public static IByteSource Defer(Func<CancellationToken, Task<Result<IByteSource>>> factory, Maybe<long> length = default)
     {
         ArgumentNullException.ThrowIfNull(factory);
 
-        return new ChunkSource(Read, length);
+        return Stated(new ChunkSource(Read, Maybe<long>.None), length);
 
         async IAsyncEnumerable<ReadOnlyMemory<byte>> Read([EnumeratorCancellation] CancellationToken cancellationToken)
         {
@@ -251,13 +275,13 @@ internal static partial class ByteSource
     /// <typeparam name="T">The type of the resource.</typeparam>
     /// <param name="acquire">Acquires a new resource on every call. The source owns it.</param>
     /// <param name="use">Builds the source to read from the resource.</param>
-    /// <param name="length">The number of bytes of every read, when it is known without acquiring the resource. It is not checked.</param>
+    /// <param name="length">The number of bytes of every read, when it is known without acquiring the resource. A read that yields another number of bytes fails.</param>
     public static IByteSource Using<T>(Func<CancellationToken, Task<Result<T>>> acquire, Func<T, IByteSource> use, Maybe<long> length = default) where T : IDisposable
     {
         ArgumentNullException.ThrowIfNull(acquire);
         ArgumentNullException.ThrowIfNull(use);
 
-        return new ChunkSource(Read, length);
+        return Stated(new ChunkSource(Read, Maybe<long>.None), length);
 
         async IAsyncEnumerable<ReadOnlyMemory<byte>> Read([EnumeratorCancellation] CancellationToken cancellationToken)
         {
@@ -303,12 +327,12 @@ internal static partial class ByteSource
     /// written again once it is yielded. It is called at the first <c>MoveNextAsync</c> of a read.
     /// </remarks>
     /// <param name="read">Starts a read of the content.</param>
-    /// <param name="length">The number of bytes of every read, when it is known without reading. It is not checked.</param>
+    /// <param name="length">The number of bytes of every read, when it is known without reading. A read that yields another number of bytes fails.</param>
     public static IByteSource FromChunks(Func<CancellationToken, IAsyncEnumerable<ReadOnlyMemory<byte>>> read, Maybe<long> length = default)
     {
         ArgumentNullException.ThrowIfNull(read);
 
-        return new ChunkSource(Read, length);
+        return Stated(new ChunkSource(Read, Maybe<long>.None), length);
 
         async IAsyncEnumerable<ReadOnlyMemory<byte>> Read([EnumeratorCancellation] CancellationToken cancellationToken)
         {
@@ -330,7 +354,7 @@ internal static partial class ByteSource
     /// acquired to be released, so a read that stops early does not either.
     /// </summary>
     /// <param name="chunks">A cold observable that yields the whole content to every subscription, releases what the subscription acquired when it is disposed, and never writes a memory it has pushed.</param>
-    /// <param name="length">The number of bytes of every read, when it is known without subscribing. It is not checked.</param>
+    /// <param name="length">The number of bytes of every read, when it is known without subscribing. A read that yields another number of bytes fails.</param>
     public static IByteSource FromObservable(IObservable<ReadOnlyMemory<byte>> chunks, Maybe<long> length = default)
     {
         ArgumentNullException.ThrowIfNull(chunks);
@@ -352,5 +376,14 @@ internal static partial class ByteSource
                 yield return chunk;
             }
         }
+    }
+
+    /// <summary>
+    /// <paramref name="source"/>, which states no length, with the <paramref name="length"/> a caller stated, if
+    /// any, which <see cref="ByteSourceExtensions.WithLength"/> checks on every read.
+    /// </summary>
+    private static IByteSource Stated(IByteSource source, Maybe<long> length)
+    {
+        return length.HasValue ? source.WithLength(length.Value) : source;
     }
 }

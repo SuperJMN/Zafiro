@@ -11,5 +11,6 @@ public record ResourceWithPath(Path Path, INamedByteSource NamedByteSource) : IN
     }
 
     public IObservable<byte[]> Bytes => NamedByteSource.Bytes;
+    public IAsyncEnumerable<ReadOnlyMemory<byte>> Chunks => NamedByteSource.Chunks;
     public Maybe<long> Length => NamedByteSource.Length;
 }

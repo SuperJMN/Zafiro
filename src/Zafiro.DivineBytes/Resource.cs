@@ -12,5 +12,6 @@ public class Resource(string name, IByteSource source) : INamedByteSource
     }
 
     public IObservable<byte[]> Bytes => source.Bytes;
+    public IAsyncEnumerable<ReadOnlyMemory<byte>> Chunks => source.Chunks;
     public Maybe<long> Length => source.Length;
 }

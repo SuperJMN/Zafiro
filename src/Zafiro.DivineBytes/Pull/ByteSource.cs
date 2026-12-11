@@ -371,8 +371,6 @@ internal static partial class ByteSource
                 () => pushed.Writer.TryComplete());
             await foreach (var chunk in pushed.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
             {
-                // What the observable has already pushed does not wait, so it would not see the cancellation.
-                cancellationToken.ThrowIfCancellationRequested();
                 yield return chunk;
             }
         }

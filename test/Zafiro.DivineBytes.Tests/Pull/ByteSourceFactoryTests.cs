@@ -274,9 +274,67 @@ public class ByteSourceFactoryTests
         Assert.Throws<ArgumentOutOfRangeException>(() => source.WithLength(-1));
     }
 
+    public static TheoryData<Named<Func<Func<CancellationToken, Task<Stream>>, IByteSource>>> AsyncStreamFactories => new(
+    [
+        new Named<Func<Func<CancellationToken, Task<Stream>>, IByteSource>>("without a length", open => ByteSource.FromAsyncStreamFactory(open)),
+        new Named<Func<Func<CancellationToken, Task<Stream>>, IByteSource>>("with a length", open => ByteSource.FromAsyncStreamFactory(open, 8L)),
+    ]);
+
+    [Theory]
+    [MemberData(nameof(AsyncStreamFactories))]
+    public async Task FromAsyncStreamFactory_whose_factory_fails_after_its_read_is_cancelled_fails_the_read_and_raises_no_unobserved_exception(Named<Func<Func<CancellationToken, Task<Stream>>, IByteSource>> factory)
+    {
+        var failure = $"the factory failed ({Guid.NewGuid()})";
+        var mayFail = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var unobserved = new UnobservedExceptions();
+        using var cancellation = new CancellationTokenSource();
+        var source = factory.Value(async _ =>
+        {
+            await mayFail.Task;
+            throw new IOException(failure);
+        });
+
+        var read = Reads.Failure(source, cancellation.Token);
+        cancellation.Cancel();
+        mayFail.SetResult();
+        var thrown = await read;
+        UnobservedExceptions.CollectEveryUnreachableTask();
+
+        Assert.Equal(failure, thrown?.Message);
+        Assert.DoesNotContain(failure, unobserved.Messages);
+    }
+
     private static byte[]? ArrayOf(ReadOnlyMemory<byte> chunk)
     {
         MemoryMarshal.TryGetArray(chunk, out var segment);
         return segment.Array;
+    }
+
+    /// <summary>Records the messages of the exceptions of the tasks that are finalized unobserved while it lives.</summary>
+    private sealed class UnobservedExceptions : IDisposable
+    {
+        private readonly global::System.Collections.Concurrent.ConcurrentQueue<string> messages = new();
+
+        public UnobservedExceptions() => TaskScheduler.UnobservedTaskException += Record;
+
+        public IEnumerable<string> Messages => messages;
+
+        /// <summary>Finalizes every task nothing references any more, which raises the event for the faulted ones not observed.</summary>
+        public static void CollectEveryUnreachableTask()
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+        }
+
+        public void Dispose() => TaskScheduler.UnobservedTaskException -= Record;
+
+        private void Record(object? sender, UnobservedTaskExceptionEventArgs args)
+        {
+            foreach (var exception in args.Exception.Flatten().InnerExceptions)
+            {
+                messages.Enqueue(exception.Message);
+            }
+        }
     }
 }

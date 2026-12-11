@@ -349,8 +349,11 @@ IAsyncEnumerable<string> Lines(this IByteSource source, Encoding? encoding = nul
 `IAsyncEnumerable<T>`. Users pass the token to the terminal
 (`Run(sink, token)`, `WriteTo(stream, token)`), which hands it down; an
 operator hands the token it gets to its upstream. `FromAsyncStreamFactory`,
-`Defer`, `Using` and `FromWriter` pass it to the user's delegate. A cancelled
-terminal returns a failed `Result`, after the release.
+`Defer`, `Using` and `FromWriter` pass it to the user's delegate. Once the
+token is cancelled, the next step of a read ends it as cancelled, also when
+what that step waited for (a stream that ignores its token) returns a chunk:
+the sources check it after each step, in one place for those built on an
+iterator. A cancelled terminal returns a failed `Result`, after the release.
 
 **Failures.** Inside the carrier a failed read throws from `MoveNextAsync`.
 Only operator authors see that; users get a `Result` from every terminal.

@@ -67,14 +67,20 @@ source into another, a `Sink<T>` consumes one read into a `T`, and
 released, also when the read fails or is cancelled.
 
 ```csharp
-static readonly Pipe GZip = Pipe.Encode(destination => new GZipStream(destination, CompressionLevel.Optimal));
-static readonly Sink<long> Count = Sink.Fold(() => 0L, (count, bytes) => count + bytes.Length);
+static readonly Pipe GZip = Pipe.GZip();
+static readonly Pipe Brotli = Pipe.Encode(destination => new BrotliStream(destination, CompressionLevel.Optimal));
 
 IByteSource compressed = source.Through(GZip);                          // a source: nothing is read yet
-Result<long> size = await compressed.Run(Count, ct);                    // one read
-Result<(long, long)> sizes = await source.Run(Count.Zip(GZip.Into(Count)), ct);   // one read feeds both sinks
-IByteSource counted = source.Tee(Count, out Task<Result<long>> passed); // the bytes go on, and the sink sees them
+Result<long> size = await compressed.Run(Sink.Count, ct);               // one read
+Result<(long, long)> sizes = await source.Run(Sink.Count.Zip(GZip.Into(Sink.Count)), ct);   // one read feeds both sinks
+IByteSource hashed = compressed.Tee(Sink.Sha256, out Task<Result<byte[]>> hash);  // the bytes go on, and the sink sees them
+IByteSource restored = compressed.Through(Pipe.GUnzip());               // the original bytes again
 ```
+
+`Pipe.Deflate` and `Pipe.GZip` compress, `Pipe.Inflate` and `Pipe.GUnzip` undo
+them, and `Pipe.Encode` and `Pipe.Decode` wrap any other codec stream.
+`Sink.Sha256`, `Sink.Crc32` and `Sink.Count` hash and count a read, and
+`Sink.Fold` makes a sink of your own.
 
 A pipe and a sink hold no state of a read, so one instance serves any number of
 sources and reads. `Pipe.Create` and `Sink.FromReader` wrap a function of your

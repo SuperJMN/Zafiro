@@ -13,22 +13,26 @@ internal sealed class ReaderSink<T>(Func<IByteSource, CancellationToken, Task<Re
 {
     internal override Task<Result<T>> Read(IByteSource source, CancellationToken cancellationToken) => read(source, cancellationToken);
 
-    internal override SinkRun<T> Open(CancellationToken cancellationToken) => new Fed(this, cancellationToken);
+    internal override SinkRun<T> Open(Maybe<long> length, CancellationToken cancellationToken) => new Fed(this, length, cancellationToken);
 
     /// <summary>
     /// The run of a sink that reads, fed by another reader: the sink reads, in a task of its own, a source whose
-    /// one read yields the chunks that reader offers, each when the sink asks for it.
+    /// one read yields the chunks that reader offers, each when the sink asks for it, and whose length is that of
+    /// the source the reader reads.
     /// </summary>
     private sealed class Fed : SinkRun<T>
     {
         private readonly HandOver offered = new();
+        private readonly Maybe<long> length;
         private readonly CancellationTokenSource stopped;
         private readonly CancellationTokenSource left;
         private readonly Task<Result<T>> reading;
         private int reads;
 
-        public Fed(ReaderSink<T> sink, CancellationToken cancellationToken)
+        public Fed(ReaderSink<T> sink, Maybe<long> length, CancellationToken cancellationToken)
         {
+            this.length = length;
+
             // Cancelled with the read that feeds the run, and when the run is disposed: the token of the sink.
             stopped = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
@@ -84,7 +88,7 @@ internal sealed class ReaderSink<T>(Func<IByteSource, CancellationToken, Task<Re
         {
             try
             {
-                return await new ChunkSource(Chunks, Maybe<long>.None).Run(sink, stopped.Token).ConfigureAwait(false);
+                return await new ChunkSource(Chunks, length).Run(sink, stopped.Token).ConfigureAwait(false);
             }
             finally
             {

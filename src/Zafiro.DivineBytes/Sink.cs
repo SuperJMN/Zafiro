@@ -26,10 +26,12 @@ public abstract class Sink<T>
 
     /// <summary>
     /// Opens a run for a reader that holds the chunks of a read and offers them, as <c>Tee</c> and
-    /// <see cref="Sink.Zip"/> do. The reader disposes the run.
+    /// <see cref="Sink.Zip"/> do. A reader opens it when the read yields its first chunk or reaches its end, so a
+    /// read that fails or is cancelled before either opens none. The reader disposes the run.
     /// </summary>
+    /// <param name="length">The length of the source that is read, when it has one.</param>
     /// <param name="cancellationToken">The token of the read that feeds the run.</param>
-    internal abstract Pull.SinkRun<T> Open(CancellationToken cancellationToken);
+    internal abstract Pull.SinkRun<T> Open(Maybe<long> length, CancellationToken cancellationToken);
 }
 
 /// <summary>A step of <see cref="Sink.Fold"/>: the state of a run after it takes some bytes.</summary>
@@ -70,7 +72,7 @@ public static partial class Sink
     /// <param name="release">Releases a state, or nothing to release.</param>
     internal static Sink<T> Fold<TState, T>(Func<TState> seed, Fold<TState> step, Func<TState, T> result, Action<TState>? release)
     {
-        return new Pull.ChunkSink<T>(_ => new FoldRun<TState, T>(seed(), step, result, release));
+        return new Pull.ChunkSink<T>((_, _) => new FoldRun<TState, T>(seed(), step, result, release));
     }
 
     /// <summary>
@@ -110,7 +112,7 @@ public static partial class Sink
         ArgumentNullException.ThrowIfNull(first);
         ArgumentNullException.ThrowIfNull(second);
 
-        return new Pull.ChunkSink<(A, B)>(cancellationToken => new ZipRun<A, B>(first, second, cancellationToken));
+        return new Pull.ChunkSink<(A, B)>((length, cancellationToken) => new ZipRun<A, B>(first, second, length, cancellationToken));
     }
 
     private sealed class FoldRun<TState, T>(TState state, Fold<TState> step, Func<TState, T> result, Action<TState>? release) : Pull.SinkRun<T>
@@ -131,7 +133,7 @@ public static partial class Sink
     }
 
     /// <summary>The runs of both sinks, opened at the first chunk so that this run can dispose the one that opened when the other does not.</summary>
-    private sealed class ZipRun<A, B>(Sink<A> firstSink, Sink<B> secondSink, CancellationToken cancellationToken) : Pull.SinkRun<(A, B)>
+    private sealed class ZipRun<A, B>(Sink<A> firstSink, Sink<B> secondSink, Maybe<long> length, CancellationToken cancellationToken) : Pull.SinkRun<(A, B)>
     {
         private Pull.Feed<A>? first;
         private Pull.Feed<B>? second;
@@ -170,8 +172,8 @@ public static partial class Sink
         [MemberNotNull(nameof(first), nameof(second))]
         private void Open()
         {
-            first ??= new Pull.Feed<A>(firstSink.Open(cancellationToken));
-            second ??= new Pull.Feed<B>(secondSink.Open(cancellationToken));
+            first ??= new Pull.Feed<A>(firstSink.Open(length, cancellationToken));
+            second ??= new Pull.Feed<B>(secondSink.Open(length, cancellationToken));
         }
 
         public override async ValueTask DisposeAsync()

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang='en'>
+<head>
+<meta charset='utf-8' />
+<title>Zafiro.Reactive.Benchmarks.WriteToBenchmarks-20261211-223106</title>
+
+<style type="text/css">
+	table { border-collapse: collapse; display: block; width: 100%; overflow: auto; }
+	td, th { padding: 6px 13px; border: 1px solid #ddd; text-align: right; }
+	tr { background-color: #fff; border-top: 1px solid #ccc; }
+	tr:nth-child(even) { background: #f8f8f8; }
+</style>
+</head>
+<body>
+<pre><code>
+BenchmarkDotNet v0.14.0, Pop!_OS 24.04 LTS
+AMD Ryzen 9 9950X3D, 1 CPU, 32 logical and 16 physical cores
+.NET SDK 10.0.201
+  [Host]   : .NET 8.0.25 (8.0.2526.11203), X64 RyuJIT AVX-512F+CD+BW+DQ+VL+VBMI
+  ShortRun : .NET 8.0.25 (8.0.2526.11203), X64 RyuJIT AVX-512F+CD+BW+DQ+VL+VBMI
+</code></pre>
+<pre><code>Job=ShortRun  IterationCount=3  LaunchCount=1  
+WarmupCount=3  
+</code></pre>
+
+<table>
+<thead><tr><th>Method                                          </th><th>TotalSizeMB</th><th>ChunkSize</th><th>SourceKind</th><th>UseNullScheduler</th><th>Mean</th><th>Error</th><th>StdDev</th><th>Ratio</th><th>RatioSD</th><th>Gen0</th><th>Gen1</th><th>Gen2</th><th>Allocated</th><th>Alloc Ratio</th>
+</tr>
+</thead><tbody><tr><td>&#39;IByteSource.WriteTo (Task&lt;Result&gt;)&#39;</td><td>100</td><td>65536</td><td>ByteSource</td><td>False</td><td>222.39 ms</td><td>478.304 ms</td><td>26.217 ms</td><td>12.85</td><td>1.87</td><td>2000.0000</td><td>333.3333</td><td>-</td><td>201.84 MB</td><td>2.02</td>
+</tr><tr><td>&#39;IObservable&lt;byte[]&gt;.WriteTo + Combine (final Result)&#39;</td><td>100</td><td>65536</td><td>ByteSource</td><td>False</td><td>18.75 ms</td><td>23.784 ms</td><td>1.304 ms</td><td>1.08</td><td>0.13</td><td>531.2500</td><td>500.0000</td><td>500.0000</td><td>101.81 MB</td><td>1.02</td>
+</tr><tr><td>&#39;Pull: Run(Sink.To) over the pre-split chunks&#39;</td><td>100</td><td>65536</td><td>ByteSource</td><td>False</td><td>15.52 ms</td><td>5.947 ms</td><td>0.326 ms</td><td>0.90</td><td>0.09</td><td>937.5000</td><td>937.5000</td><td>937.5000</td><td>100 MB</td><td>1.00</td>
+</tr><tr><td>&#39;Baseline direct WriteAsync loop&#39;</td><td>100</td><td>65536</td><td>ByteSource</td><td>False</td><td>17.48 ms</td><td>39.949 ms</td><td>2.190 ms</td><td>1.01</td><td>0.15</td><td>875.0000</td><td>875.0000</td><td>875.0000</td><td>100 MB</td><td>1.00</td>
+</tr><tr><td>&#39;IByteSource.WriteTo (Task&lt;Result&gt;)&#39;</td><td>100</td><td>65536</td><td>Observable</td><td>False</td><td>17.23 ms</td><td>13.883 ms</td><td>0.761 ms</td><td>1.12</td><td>0.14</td><td>812.5000</td><td>781.2500</td><td>781.2500</td><td>101.75 MB</td><td>1.02</td>
+</tr><tr><td>&#39;IObservable&lt;byte[]&gt;.WriteTo + Combine (final Result)&#39;</td><td>100</td><td>65536</td><td>Observable</td><td>False</td><td>24.40 ms</td><td>33.856 ms</td><td>1.856 ms</td><td>1.59</td><td>0.21</td><td>406.2500</td><td>375.0000</td><td>375.0000</td><td>101.81 MB</td><td>1.02</td>
+</tr><tr><td>&#39;Pull: Run(Sink.To) over the pre-split chunks&#39;</td><td>100</td><td>65536</td><td>Observable</td><td>False</td><td>19.40 ms</td><td>8.615 ms</td><td>0.472 ms</td><td>1.26</td><td>0.15</td><td>875.0000</td><td>875.0000</td><td>875.0000</td><td>100 MB</td><td>1.00</td>
+</tr><tr><td>&#39;Baseline direct WriteAsync loop&#39;</td><td>100</td><td>65536</td><td>Observable</td><td>False</td><td>15.54 ms</td><td>37.081 ms</td><td>2.033 ms</td><td>1.01</td><td>0.16</td><td>875.0000</td><td>875.0000</td><td>875.0000</td><td>100 MB</td><td>1.00</td>
+</tr><tr><td>&#39;IByteSource.WriteTo (Task&lt;Result&gt;)&#39;</td><td>100</td><td>1048576</td><td>ByteSource</td><td>False</td><td>223.16 ms</td><td>126.839 ms</td><td>6.952 ms</td><td>9.73</td><td>0.92</td><td>-</td><td>-</td><td>-</td><td>201.12 MB</td><td>2.01</td>
+</tr><tr><td>&#39;IObservable&lt;byte[]&gt;.WriteTo + Combine (final Result)&#39;</td><td>100</td><td>1048576</td><td>ByteSource</td><td>False</td><td>23.52 ms</td><td>52.896 ms</td><td>2.899 ms</td><td>1.02</td><td>0.14</td><td>125.0000</td><td>125.0000</td><td>125.0000</td><td>100.12 MB</td><td>1.00</td>
+</tr><tr><td>&#39;Pull: Run(Sink.To) over the pre-split chunks&#39;</td><td>100</td><td>1048576</td><td>ByteSource</td><td>False</td><td>25.06 ms</td><td>10.005 ms</td><td>0.548 ms</td><td>1.09</td><td>0.10</td><td>125.0000</td><td>125.0000</td><td>125.0000</td><td>100 MB</td><td>1.00</td>
+</tr><tr><td>&#39;Baseline direct WriteAsync loop&#39;</td><td>100</td><td>1048576</td><td>ByteSource</td><td>False</td><td>23.13 ms</td><td>46.597 ms</td><td>2.554 ms</td><td>1.01</td><td>0.13</td><td>125.0000</td><td>125.0000</td><td>125.0000</td><td>100 MB</td><td>1.00</td>
+</tr><tr><td>&#39;IByteSource.WriteTo (Task&lt;Result&gt;)&#39;</td><td>100</td><td>1048576</td><td>Observable</td><td>False</td><td>24.60 ms</td><td>39.960 ms</td><td>2.190 ms</td><td>0.88</td><td>0.09</td><td>125.0000</td><td>125.0000</td><td>125.0000</td><td>100.12 MB</td><td>1.00</td>
+</tr><tr><td>&#39;IObservable&lt;byte[]&gt;.WriteTo + Combine (final Result)&#39;</td><td>100</td><td>1048576</td><td>Observable</td><td>False</td><td>22.79 ms</td><td>38.937 ms</td><td>2.134 ms</td><td>0.82</td><td>0.08</td><td>125.0000</td><td>125.0000</td><td>125.0000</td><td>100.12 MB</td><td>1.00</td>
+</tr><tr><td>&#39;Pull: Run(Sink.To) over the pre-split chunks&#39;</td><td>100</td><td>1048576</td><td>Observable</td><td>False</td><td>25.39 ms</td><td>11.570 ms</td><td>0.634 ms</td><td>0.91</td><td>0.06</td><td>125.0000</td><td>125.0000</td><td>125.0000</td><td>100 MB</td><td>1.00</td>
+</tr><tr><td>&#39;Baseline direct WriteAsync loop&#39;</td><td>100</td><td>1048576</td><td>Observable</td><td>False</td><td>27.89 ms</td><td>33.062 ms</td><td>1.812 ms</td><td>1.00</td><td>0.08</td><td>125.0000</td><td>125.0000</td><td>125.0000</td><td>100 MB</td><td>1.00</td>
+</tr></tbody></table>
+</body>
+</html>

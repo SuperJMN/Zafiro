@@ -99,6 +99,25 @@ public class WriteToBenchmarks
         return results.Combine();
     }
 
+    // The pull WriteTo is internal until the cut (#185): it is Run(Sink.To(stream)), the public pipeline it forwards to.
+    [Benchmark(Description = "Pull: Run(Sink.To) over the pre-split chunks")]
+    public async Task<Result<System.Reactive.Unit>> Pull_WriteTo()
+    {
+        var src = ByteSource.FromChunks(_ => PreSplitChunks());
+        using var ms = new MemoryStream(capacity: data.Length);
+        return await src.Run(Sink.To(ms));
+    }
+
+    private async IAsyncEnumerable<ReadOnlyMemory<byte>> PreSplitChunks()
+    {
+        foreach (var chunk in preSplit)
+        {
+            yield return chunk;
+        }
+
+        await Task.CompletedTask;
+    }
+
     [Benchmark(Baseline = true, Description = "Baseline direct WriteAsync loop")]
     public async Task Baseline_DirectWriteAsync()
     {

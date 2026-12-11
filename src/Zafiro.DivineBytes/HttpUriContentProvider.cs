@@ -48,7 +48,10 @@ public class HttpUriContentProvider : IUriContentProvider, IDisposable
                 var length = response.Content.Headers.ContentLength.HasValue
                     ? Maybe.From(response.Content.Headers.ContentLength.Value)
                     : Maybe<long>.None;
+                // #140 makes this source cold; until then it is the single-use source of FromStream.
+#pragma warning disable CS0618
                 var byteSource = ByteSource.FromStream(responseStream, length);
+#pragma warning restore CS0618
 
                 return Result.Success(byteSource);
             }

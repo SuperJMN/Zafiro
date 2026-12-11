@@ -173,6 +173,60 @@ public class ByteSourceContractTests
         Assert.Equal(probe.Opened, probe.Released);
     }
 
+    // FromStream is single-use by decision (#138), so it is not one of the factories above: these tests pin
+    // what it does instead.
+#pragma warning disable CS0618
+    [Fact]
+    public async Task FromStream_reads_its_stream_once_and_releases_it()
+    {
+        var probe = new Probe(Text);
+        var source = ByteSource.FromStream(probe.OpenStream(), ChunkSize);
+
+        var read = await source.ReadAll().WaitAsync(Guard);
+
+        Assert.Equal(probe.Content, read.Value);
+        Assert.Equal(1, probe.Released);
+    }
+
+    [Fact]
+    public async Task FromStream_fails_a_second_read_saying_it_is_single_use()
+    {
+        var probe = new Probe(Text);
+        var source = ByteSource.FromStream(probe.OpenStream(), ChunkSize);
+
+        await source.ReadAll().WaitAsync(Guard);
+        var second = await source.ReadAll().WaitAsync(Guard);
+
+        Assert.True(second.IsFailure);
+        Assert.Contains("single-use", second.Error);
+        Assert.Contains(nameof(ByteSource.FromStreamFactory), second.Error);
+        Assert.Equal(1, probe.Opened);
+    }
+
+    [Fact]
+    public void FromStream_has_the_remaining_length_of_a_seekable_stream_before_it_is_read()
+    {
+        var probe = new Probe(Text);
+        var stream = probe.OpenStream();
+        stream.Position = Half;
+
+        var source = ByteSource.FromStream(stream, ChunkSize);
+
+        Assert.Equal(probe.Content.LongLength - Half, source.Length.Value);
+    }
+
+    [Fact]
+    public async Task FromStream_has_no_length_once_it_is_read()
+    {
+        var probe = new Probe(Text);
+        var source = ByteSource.FromStream(probe.OpenStream(), Maybe.From(probe.Content.LongLength), ChunkSize);
+
+        await source.ReadAll().WaitAsync(Guard);
+
+        Assert.False(source.Length.HasValue);
+    }
+#pragma warning restore CS0618
+
     /// <summary>
     /// A factory of <see cref="ByteSource"/>, the resources one read of its source opens and whether its source
     /// has a <see cref="IByteSource.Length"/>.

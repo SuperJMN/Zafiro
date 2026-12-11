@@ -21,8 +21,13 @@ public class File(Path path, ISeaweedFS seaweedFS) : IMutableFile
     public Task<Result<IByteSource>> GetContents()
     {
         return SeaweedFS.GetFileMetadata(Path)
-            .Bind(_ => SeaweedFS.GetFileContents(Path))
-            .Map(stream => ByteSource.FromStream(stream));
+            .Map(_ => ByteSource.FromAsyncStreamFactory(Download));
+    }
+
+    private async Task<Stream> Download()
+    {
+        var contents = await SeaweedFS.GetFileContents(Path);
+        return contents.IsSuccess ? contents.Value : throw new InvalidOperationException(contents.Error);
     }
 
     public override string ToString()

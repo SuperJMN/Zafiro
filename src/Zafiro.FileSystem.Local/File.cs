@@ -19,12 +19,13 @@ public class File : IMutableFile
 
     public string Name => FileInfo.Name;
 
+    /// <summary>
+    /// Replaces the file's content with <paramref name="data"/> only once every byte is written: on failure or
+    /// cancellation the file is as it was, absent or with its previous content. See
+    /// <see cref="ByteSourceExtensions.WriteTo(IByteSource, IFileInfo, TimeSpan?, IScheduler?, CancellationToken)"/>.
+    /// </summary>
     public Task<Result> SetContents(IByteSource data, IScheduler? scheduler, CancellationToken cancellationToken = default)
-    {
-        var result = Result.Try(() => FileInfo.Create());
-
-        return result.Using(stream => data.WriteTo(stream, chunkReadTimeout: default, scheduler, cancellationToken));
-    }
+        => data.WriteTo(FileInfo, chunkReadTimeout: default, scheduler, cancellationToken);
 
     public async Task<Result<IByteSource>> GetContents()
     {

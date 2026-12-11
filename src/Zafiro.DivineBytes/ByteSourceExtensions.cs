@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using System.Reactive.Concurrency;
 using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
@@ -149,7 +150,28 @@ public static class ByteSourceExtensions
     /// holds the destination open, and the destination is kept.
     /// </remarks>
     public static Task<Result> WriteTo(this IByteSource byteSource, string path, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
-        => WriteToFile(path, stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken));
+        => WriteToFile(LocalDisk, path, stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken));
+
+    /// <summary>
+    /// <see cref="WriteTo(IByteSource, string, TimeSpan?, IScheduler?, CancellationToken)"/> on the file system
+    /// <paramref name="destination"/> belongs to: writes the whole source to that file, creating its missing parent
+    /// directories, and replaces it only once every byte is written: on failure or cancellation the file is as it was
+    /// before the call, absent or with its previous content.
+    /// </summary>
+    /// <remarks>
+    /// The temporary file, the move and the delete go through <see cref="IFileSystemInfo.FileSystem"/> of
+    /// <paramref name="destination"/>, so a <c>MockFileSystem</c> is written and the disk is not. The remarks of the
+    /// path overload apply.
+    /// </remarks>
+    public static Task<Result> WriteTo(this IByteSource byteSource, IFileInfo destination, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
+    {
+        if (destination == null)
+        {
+            throw new ArgumentNullException(nameof(destination));
+        }
+
+        return WriteToFile(destination.FileSystem, destination.FullName, stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken));
+    }
 
     /// <summary>
     /// <see cref="WriteTo(IByteSource, string, TimeSpan?, IScheduler?, CancellationToken)"/> with a defensive copy
@@ -157,9 +179,11 @@ public static class ByteSourceExtensions
     /// </summary>
     [Obsolete("Use WriteTo: the consumer owns every chunk an IByteSource emits, so no copy is needed.")]
     public static Task<Result> WriteToSafe(this IByteSource byteSource, string path, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
-        => WriteToFile(path, stream => byteSource.WriteToSafe(stream, chunkReadTimeout, scheduler, cancellationToken));
+        => WriteToFile(LocalDisk, path, stream => byteSource.WriteToSafe(stream, chunkReadTimeout, scheduler, cancellationToken));
 
-    private static async Task<Result> WriteToFile(string path, Func<Stream, Task<Result>> write)
+    private static readonly IFileSystem LocalDisk = new global::System.IO.Abstractions.FileSystem();
+
+    private static async Task<Result> WriteToFile(IFileSystem fileSystem, string path, Func<Stream, Task<Result>> write)
     {
         if (path == null)
         {
@@ -167,18 +191,18 @@ public static class ByteSourceExtensions
         }
 
         // The temporary name does not grow with the destination's, so any name the destination may have fits.
-        var directory = global::System.IO.Path.GetDirectoryName(path);
-        var random = global::System.IO.Path.GetRandomFileName();
-        var temporary = global::System.IO.Path.Combine(directory ?? string.Empty, $".{random}.tmp");
+        var directory = fileSystem.Path.GetDirectoryName(path);
+        var random = fileSystem.Path.GetRandomFileName();
+        var temporary = fileSystem.Path.Combine(directory ?? string.Empty, $".{random}.tmp");
 
         var created = Result.Try(() =>
         {
             if (!string.IsNullOrWhiteSpace(directory))
             {
-                Directory.CreateDirectory(directory);
+                fileSystem.Directory.CreateDirectory(directory);
             }
 
-            return new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            return fileSystem.FileStream.New(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         });
 
         if (created.IsFailure)
@@ -195,14 +219,14 @@ public static class ByteSourceExtensions
 
         var outcome = written
             .Bind(result => result)
-            .Bind(() => Result.Try(() => File.Move(temporary, path, overwrite: true)));
+            .Bind(() => Result.Try(() => fileSystem.File.Move(temporary, path, overwrite: true)));
 
         if (outcome.IsSuccess)
         {
             return outcome;
         }
 
-        var removed = Result.Try(() => File.Delete(temporary));
+        var removed = Result.Try(() => fileSystem.File.Delete(temporary));
         return removed.IsSuccess
             ? outcome
             : Result.Failure($"{outcome.Error} (the temporary file {temporary} could not be deleted: {removed.Error})");

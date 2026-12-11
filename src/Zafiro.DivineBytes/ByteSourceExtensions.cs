@@ -115,9 +115,12 @@ public static class ByteSourceExtensions
     /// The result arrives once the source has released what it opened, as the contract of <see cref="IByteSource"/>
     /// says. A failure that ends the write during a read of a stream (a failed write, the read timeout, the
     /// cancellation) cancels that read through its token and arrives when the read returns: at once from a stream
-    /// that honours the token, and when the read ends from one that ignores it.
-    /// Known gap: a failure that arrives while a <see cref="ByteSource.Concat(IByteSource[])"/> is opening its
-    /// next part does not wait for that part, which is released shortly after the result.
+    /// that honours the token, and when the read ends from one that ignores it. A failure that ends the write during
+    /// a write to <paramref name="destination"/> cancels that write the same way and arrives when it returns, so the
+    /// caller can close the destination as soon as it has the result.
+    /// Known gaps: a failure that arrives while a <see cref="ByteSource.Concat(IByteSource[])"/> is opening its
+    /// next part does not wait for that part, which is released shortly after the result; nor does one that arrives
+    /// on another thread while the write of the next chunk is being started.
     /// </remarks>
     public static Task<Result> WriteTo(this IByteSource byteSource, Stream destination, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
         => byteSource.WriteToChunked(destination, chunkReadTimeout, scheduler, cancellationToken).LastAsync().ToTask();
@@ -128,9 +131,26 @@ public static class ByteSourceExtensions
     public static Task<Result> WriteToSafe(this IByteSource byteSource, Stream destination, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
         => byteSource.WriteToChunkedSafe(destination, chunkReadTimeout, scheduler, cancellationToken).LastAsync().ToTask();
 
+    /// <summary>
+    /// Writes the whole source to the file at <paramref name="path"/>, creating its missing parent directories, and
+    /// replaces that file only once every byte is written: on failure or cancellation the file is as it was before
+    /// the call, absent or with its previous content.
+    /// </summary>
+    /// <remarks>
+    /// The bytes go to a temporary file, <c>.&lt;random&gt;.tmp</c> in the destination's directory,
+    /// which is moved over the destination on success and deleted on failure; the result arrives after either.
+    /// The volume needs room for the new file while the previous one still exists. The destination becomes a new
+    /// file: the permissions, owner and attributes of a previous one are not kept, and a destination that is a
+    /// symbolic or hard link is replaced, not written through. On Windows, the move fails while another process
+    /// holds the destination open, and the destination is kept.
+    /// </remarks>
     public static Task<Result> WriteTo(this IByteSource byteSource, string path, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
         => WriteToFile(path, stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken));
 
+    /// <summary>
+    /// <see cref="WriteTo(IByteSource, string, TimeSpan?, IScheduler?, CancellationToken)"/> with a defensive copy
+    /// per chunk: the destination is replaced only once the whole source is written.
+    /// </summary>
     public static Task<Result> WriteToSafe(this IByteSource byteSource, string path, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
         => WriteToFile(path, stream => byteSource.WriteToSafe(stream, chunkReadTimeout, scheduler, cancellationToken));
 
@@ -141,19 +161,45 @@ public static class ByteSourceExtensions
             throw new ArgumentNullException(nameof(path));
         }
 
-        var result = await Result.Try(async () =>
-            {
-                var directoryName = global::System.IO.Path.GetDirectoryName(path);
-                if (!string.IsNullOrWhiteSpace(directoryName))
-                {
-                    Directory.CreateDirectory(directoryName);
-                }
+        // The temporary name does not grow with the destination's, so any name the destination may have fits.
+        var directory = global::System.IO.Path.GetDirectoryName(path);
+        var random = global::System.IO.Path.GetRandomFileName();
+        var temporary = global::System.IO.Path.Combine(directory ?? string.Empty, $".{random}.tmp");
 
-                await using var stream = File.Open(path, FileMode.Create, FileAccess.Write, FileShare.None);
+        var created = Result.Try(() =>
+        {
+            if (!string.IsNullOrWhiteSpace(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            return new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        });
+
+        if (created.IsFailure)
+        {
+            return Result.Failure(created.Error);
+        }
+
+        var written = await Result.Try(async () =>
+            {
+                await using var stream = created.Value;
                 return await write(stream).ConfigureAwait(false);
             })
             .ConfigureAwait(false);
 
-        return result.Bind(written => written);
+        var outcome = written
+            .Bind(result => result)
+            .Bind(() => Result.Try(() => File.Move(temporary, path, overwrite: true)));
+
+        if (outcome.IsSuccess)
+        {
+            return outcome;
+        }
+
+        var removed = Result.Try(() => File.Delete(temporary));
+        return removed.IsSuccess
+            ? outcome
+            : Result.Failure($"{outcome.Error} (the temporary file {temporary} could not be deleted: {removed.Error})");
     }
 }

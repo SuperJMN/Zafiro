@@ -33,22 +33,9 @@ public sealed class LocalUserStorage : IUserStorage
 
     public async Task<Result> Save(Path key, IByteSource content, CancellationToken cancellationToken = default)
     {
+        // WriteTo replaces the file only once the whole content is written, through a ".tmp" file that List skips.
         return await UserStoragePath.ValidateFileKey(key)
-            .Bind(() => content.ReadAll(cancellationToken))
-            .Bind(bytes => Result.Try(async () =>
-            {
-                var path = GetFilePath(key);
-                var directory = global::System.IO.Path.GetDirectoryName(path);
-                if (!string.IsNullOrWhiteSpace(directory))
-                {
-                    Directory.CreateDirectory(directory);
-                }
-
-                var tempName = "." + global::System.IO.Path.GetRandomFileName() + ".tmp";
-                var temp = global::System.IO.Path.Combine(directory!, tempName);
-                await File.WriteAllBytesAsync(temp, bytes, cancellationToken);
-                Replace(temp, path);
-            }));
+            .Bind(() => content.WriteTo(GetFilePath(key), cancellationToken: cancellationToken));
     }
 
     public async Task<Result<Maybe<IByteSource>>> Load(Path key, CancellationToken cancellationToken = default)
@@ -142,23 +129,5 @@ public sealed class LocalUserStorage : IUserStorage
         }
 
         return global::System.IO.Path.Combine(root, appName);
-    }
-
-    private static void Replace(string source, string target)
-    {
-        try
-        {
-            if (File.Exists(target))
-            {
-                File.Replace(source, target, null, ignoreMetadataErrors: true);
-                return;
-            }
-
-            File.Move(source, target);
-        }
-        catch
-        {
-            File.Move(source, target, overwrite: true);
-        }
     }
 }

@@ -1,4 +1,5 @@
 using System.Reactive.Linq;
+using System.Reactive.Subjects;
 using System.Reactive.Threading.Tasks;
 using CSharpFunctionalExtensions;
 
@@ -198,7 +199,7 @@ public class ReleaseTimingTests
     {
         var stream = new RecordingStream(waitsFromRead: 2);
         var source = factory.Create(() => stream);
-        var destination = new DestinationThatFailsWhenTold();
+        var destination = new WaitingDestination();
 
         var write = AtCompletion(source.WriteTo(destination), stream);
         await stream.AReadWaits.WaitAsync(Guard);
@@ -210,7 +211,7 @@ public class ReleaseTimingTests
         var (result, disposedAtTheResult) = await write.WaitAsync(Guard);
 
         Assert.False(completedDuringTheRead);
-        Assert.Contains(DestinationThatFailsWhenTold.Failure, result.Error);
+        Assert.Contains(WaitingDestination.Failure, result.Error);
         Assert.True(disposedAtTheResult);
         Assert.False(stream.DisposedDuringARead);
     }
@@ -343,6 +344,41 @@ public class ReleaseTimingTests
         Assert.True(stream.Disposed);
     }
 
+    [Fact]
+    public async Task WriteTo_cancelled_during_a_write_returns_its_failure_once_the_write_has_returned()
+    {
+        var destination = new WaitingDestination();
+        using var cancellation = new CancellationTokenSource();
+
+        var write = ByteSource.FromBytes(new byte[ChunkSize]).WriteTo(destination, cancellationToken: cancellation.Token);
+        await destination.AWriteWaits.WaitAsync(Guard);
+        cancellation.Cancel();
+        var completedDuringTheWrite = write.IsCompleted;
+        destination.LetWritesReturn();
+        var result = await write.WaitAsync(Guard);
+
+        Assert.False(completedDuringTheWrite);
+        Assert.True(result.IsFailure);
+    }
+
+    [Fact]
+    public async Task WriteTo_returns_the_error_of_its_source_during_a_write_once_the_write_has_returned()
+    {
+        var destination = new WaitingDestination();
+        var chunks = new Subject<byte[]>();
+
+        var write = new ByteSource(chunks).WriteTo(destination);
+        chunks.OnNext(new byte[ChunkSize]);
+        await destination.AWriteWaits.WaitAsync(Guard);
+        chunks.OnError(new IOException("the source failed"));
+        var completedDuringTheWrite = write.IsCompleted;
+        destination.LetWritesReturn();
+        var result = await write.WaitAsync(Guard);
+
+        Assert.False(completedDuringTheWrite);
+        Assert.Contains("the source failed", result.Error);
+    }
+
     private static Task<(T Result, bool Disposed)> AtCompletion<T>(Task<T> operation, RecordingStream stream) =>
         operation.ContinueWith(
             completed => (completed.Result, stream.Disposed),
@@ -433,8 +469,8 @@ public class ReleaseTimingTests
         }
     }
 
-    /// <summary>A destination whose writes wait until the test makes them fail.</summary>
-    private sealed class DestinationThatFailsWhenTold : MemoryStream
+    /// <summary>A destination whose writes ignore their token and wait until the test lets them return or makes them fail.</summary>
+    private sealed class WaitingDestination : MemoryStream
     {
         public const string Failure = "disk full";
 
@@ -444,6 +480,8 @@ public class ReleaseTimingTests
         public Task AWriteWaits => aWriteWaits.Task;
 
         public void Fail() => gate.TrySetException(new IOException(Failure));
+
+        public void LetWritesReturn() => gate.TrySetResult();
 
         public override async Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         {

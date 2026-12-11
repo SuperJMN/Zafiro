@@ -35,7 +35,7 @@ public sealed class JsonSettings<T> : ISettings<T>, IDisposable
 
         while (true)
         {
-            var snapshotResult = EnsureSnapshot();
+            var snapshotResult = Snapshot().Map(snapshot => snapshot.Value);
             if (snapshotResult.IsFailure)
             {
                 return Result.Failure(snapshotResult.Error);
@@ -84,64 +84,19 @@ public sealed class JsonSettings<T> : ISettings<T>, IDisposable
 
     public Result<T> Get()
     {
-        lock (gate)
+        return Snapshot().Map(snapshot =>
         {
-            if (disposed)
+            if (snapshot.Loaded)
             {
-                return Result.Failure<T>("Settings disposed.");
+                Publish(snapshot.Value);
             }
 
-            if (current.HasValue)
-            {
-                return Result.Success(current.Value);
-            }
-        }
-
-        var load = store.Load(path, createDefault);
-        if (load.IsFailure)
-        {
-            return load;
-        }
-
-        var publish = false;
-        T value = default!;
-
-        lock (gate)
-        {
-            if (disposed)
-            {
-                return Result.Failure<T>("Settings disposed.");
-            }
-
-            if (!current.HasValue)
-            {
-                current = load.Value;
-                publish = true;
-                value = load.Value;
-            }
-            else
-            {
-                value = current.Value;
-            }
-        }
-
-        if (publish)
-        {
-            Publish(value);
-            return load;
-        }
-
-        return Result.Success(value);
+            return snapshot.Value;
+        });
     }
 
     public Result Reload()
     {
-        var load = store.Load(path, createDefault);
-        if (load.IsFailure)
-        {
-            return load;
-        }
-
         T toPublish;
 
         lock (gate)
@@ -149,6 +104,12 @@ public sealed class JsonSettings<T> : ISettings<T>, IDisposable
             if (disposed)
             {
                 return Result.Failure("Settings disposed.");
+            }
+
+            var load = store.Load(path, createDefault);
+            if (load.IsFailure)
+            {
+                return load;
             }
 
             current = load.Value;
@@ -173,40 +134,30 @@ public sealed class JsonSettings<T> : ISettings<T>, IDisposable
         changes.Dispose();
     }
 
-    private Result<T> EnsureSnapshot()
+    // Every load runs under the lock, as every save does, so that concurrent first loads do not race to create
+    // the file with its default value.
+    private Result<(T Value, bool Loaded)> Snapshot()
     {
         lock (gate)
         {
             if (disposed)
             {
-                return Result.Failure<T>("Settings disposed.");
+                return Result.Failure<(T, bool)>("Settings disposed.");
             }
 
             if (current.HasValue)
             {
-                return Result.Success(current.Value);
+                return Result.Success((current.Value, false));
             }
-        }
 
-        var load = store.Load(path, createDefault);
-        if (load.IsFailure)
-        {
-            return load;
-        }
-
-        lock (gate)
-        {
-            if (disposed)
+            var load = store.Load(path, createDefault);
+            if (load.IsFailure)
             {
-                return Result.Failure<T>("Settings disposed.");
+                return Result.Failure<(T, bool)>(load.Error);
             }
 
-            if (!current.HasValue)
-            {
-                current = load.Value;
-            }
-
-            return Result.Success(current.Value);
+            current = load.Value;
+            return Result.Success((load.Value, true));
         }
     }
 

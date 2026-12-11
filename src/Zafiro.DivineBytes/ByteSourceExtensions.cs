@@ -3,6 +3,7 @@ using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
 using System.Text;
 using CSharpFunctionalExtensions;
+using Zafiro.CSharpFunctionalExtensions;
 using Zafiro.Reactive;
 
 namespace Zafiro.DivineBytes;
@@ -101,10 +102,7 @@ public static class ByteSourceExtensions
             throw new ArgumentNullException(nameof(source));
         }
 
-        return source.Bytes
-            .Select(chunk => Result.Success(chunk))
-            .Catch<Result<byte[]>, Exception>(ex =>
-                Observable.Return(Result.Failure<byte[]>(ex.Message)));
+        return source.Bytes.ToResult();
     }
 
     /// <summary>
@@ -120,74 +118,44 @@ public static class ByteSourceExtensions
         => byteSource.Bytes.WriteToSafe(destination, chunkReadTimeout, scheduler, cancellationToken);
 
     /// <summary>
-    /// Final-result write (default is zero-copy): aggregates chunk results into a single Result.
+    /// Final-result write (default is zero-copy): the result of the first failure, or a success once every chunk is written.
+    /// A failed write, an error of the source, the read timeout and cancellation are returned as a failure, never thrown.
     /// </summary>
     public static Task<Result> WriteTo(this IByteSource byteSource, Stream destination, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
-    {
-        return byteSource
-            .Bytes
-            .WriteTo(destination, chunkReadTimeout, scheduler, cancellationToken)
-            .ToList()
-            .Select(list => list.Combine())
-            .ToTask(cancellationToken);
-    }
+        => byteSource.WriteToChunked(destination, chunkReadTimeout, scheduler, cancellationToken).LastAsync().ToTask();
 
     /// <summary>
     /// Final-result write with defensive copy per chunk.
     /// </summary>
     public static Task<Result> WriteToSafe(this IByteSource byteSource, Stream destination, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
-    {
-        return byteSource
-            .Bytes
-            .WriteToSafe(destination, chunkReadTimeout, scheduler, cancellationToken)
-            .ToList()
-            .Select(list => list.Combine())
-            .ToTask(cancellationToken);
-    }
+        => byteSource.WriteToChunkedSafe(destination, chunkReadTimeout, scheduler, cancellationToken).LastAsync().ToTask();
 
-    public static async Task<Result> WriteTo(this IByteSource byteSource, string path, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
-    {
-        if (path == null)
-        {
-            throw new ArgumentNullException(nameof(path));
-        }
+    public static Task<Result> WriteTo(this IByteSource byteSource, string path, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
+        => WriteToFile(path, stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken));
 
-        return await Result.Try(() =>
-            {
-                var directoryName = global::System.IO.Path.GetDirectoryName(path);
-                if (!string.IsNullOrWhiteSpace(directoryName))
-                {
-                    Directory.CreateDirectory(directoryName);
-                }
-            })
-            .Bind(async () =>
-            {
-                await using var stream = File.Open(path, FileMode.Create, FileAccess.Write, FileShare.None);
-                return await byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken).ConfigureAwait(false);
-            })
-            .ConfigureAwait(false);
-    }
+    public static Task<Result> WriteToSafe(this IByteSource byteSource, string path, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
+        => WriteToFile(path, stream => byteSource.WriteToSafe(stream, chunkReadTimeout, scheduler, cancellationToken));
 
-    public static async Task<Result> WriteToSafe(this IByteSource byteSource, string path, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
+    private static async Task<Result> WriteToFile(string path, Func<Stream, Task<Result>> write)
     {
         if (path == null)
         {
             throw new ArgumentNullException(nameof(path));
         }
 
-        return await Result.Try(() =>
+        var result = await Result.Try(async () =>
             {
                 var directoryName = global::System.IO.Path.GetDirectoryName(path);
                 if (!string.IsNullOrWhiteSpace(directoryName))
                 {
                     Directory.CreateDirectory(directoryName);
                 }
-            })
-            .Bind(async () =>
-            {
+
                 await using var stream = File.Open(path, FileMode.Create, FileAccess.Write, FileShare.None);
-                return await byteSource.WriteToSafe(stream, chunkReadTimeout, scheduler, cancellationToken).ConfigureAwait(false);
+                return await write(stream).ConfigureAwait(false);
             })
             .ConfigureAwait(false);
+
+        return result.Bind(written => written);
     }
 }

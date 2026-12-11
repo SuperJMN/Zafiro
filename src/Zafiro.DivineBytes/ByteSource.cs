@@ -298,12 +298,14 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// </summary>
     /// <remarks>
     /// Meets the contract of <see cref="IByteSource"/> when the source built from the resource does: each
-    /// subscription calls <paramref name="resourceFactory"/> once and disposes that resource when the
-    /// subscription completes, fails or is disposed, so two subscriptions never share a resource. Creating the
-    /// source does not call the factory. A failed <see cref="Result{T}"/> of the factory makes the subscription
-    /// fail with its error. Known gap: the resource is not disposed yet on every path where the function that
-    /// builds the source from it throws or returns a failure, nor when the factory produces it after the
-    /// subscription was disposed.
+    /// subscription calls <paramref name="resourceFactory"/> once and disposes that resource exactly once, so two
+    /// subscriptions never share a resource. Creating the source does not call the factory. A failed
+    /// <see cref="Result{T}"/> of the factory makes the subscription fail with its error, and so does a failure of
+    /// the function that builds the source from the resource, after the resource is disposed. When the source
+    /// built from the resource completes or fails, the resource is disposed once that source is released and
+    /// before the completion or the error is delivered. When the subscription is disposed, the resource is
+    /// disposed once the source built from it is released or, if the factory is still running, once the factory
+    /// produces it; the operations that return a <c>Result</c>, such as <c>ReadAll</c>, deliver it after that.
     /// </remarks>
     /// <typeparam name="T">The type of the disposable resource.</typeparam>
     /// <param name="resourceFactory">Async factory that creates the disposable resource wrapped in a Result.</param>
@@ -315,11 +317,7 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
         Func<T, IByteSource> byteSourceFactory,
         Maybe<long> length = default) where T : IDisposable
     {
-        return new ByteSource(Observable.Defer(() =>
-            Observable.FromAsync(resourceFactory)
-                .SelectMany(result => result.IsSuccess
-                    ? byteSourceFactory(result.Value).Bytes.Finally(() => result.Value.Dispose())
-                    : Observable.Throw<byte[]>(new InvalidOperationException(result.Error)))), length);
+        return FromDisposableAsync(resourceFactory, resource => Result.Success(byteSourceFactory(resource)), length);
     }
 
     /// <summary>
@@ -338,12 +336,7 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
         Func<T, Result<IByteSource>> transform,
         Maybe<long> length = default) where T : IDisposable
     {
-        return FromDisposableAsync(
-            resourceFactory,
-            resource => transform(resource).Match(
-                src => src,
-                error => throw new InvalidOperationException(error)),
-            length);
+        return FromDisposableAsync(resourceFactory, resource => Task.FromResult(transform(resource)), length);
     }
 
     /// <summary>
@@ -362,25 +355,9 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
         Func<T, Task<Result<IByteSource>>> transformAsync,
         Maybe<long> length = default) where T : IDisposable
     {
-        return new ByteSource(Observable.Defer(() =>
-            Observable.FromAsync(resourceFactory)
-                .SelectMany(async result =>
-                {
-                    if (result.IsFailure)
-                    {
-                        return Observable.Throw<byte[]>(new InvalidOperationException(result.Error));
-                    }
-
-                    var transformResult = await transformAsync(result.Value);
-                    return transformResult.Match(
-                        src => src.Bytes.Finally(() => result.Value.Dispose()),
-                        error =>
-                        {
-                            result.Value.Dispose();
-                            return Observable.Throw<byte[]>(new InvalidOperationException(error));
-                        });
-                })
-                .Switch()), length);
+        return new ByteSource(
+            ObservableFactory.UsingAsync(() => Own(resourceFactory, transformAsync), owned => owned.Source.Bytes),
+            length);
     }
 
     /// <summary>
@@ -393,6 +370,40 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
         return Bytes.Subscribe(observer);
     }
 
+    /// <summary>
+    /// Creates the resource of one subscription of <c>FromDisposableAsync</c> and the source built from it. When
+    /// the source cannot be built, the resource never reaches its owner, so this disposes it before it fails.
+    /// </summary>
+    private static async Task<Owned<T>> Own<T>(
+        Func<Task<Result<T>>> resourceFactory,
+        Func<T, Task<Result<IByteSource>>> transformAsync) where T : IDisposable
+    {
+        var resource = await resourceFactory().ConfigureAwait(false);
+        if (resource.IsFailure)
+        {
+            throw new InvalidOperationException(resource.Error);
+        }
+
+        Result<IByteSource> source;
+        try
+        {
+            source = await transformAsync(resource.Value).ConfigureAwait(false);
+        }
+        catch
+        {
+            resource.Value.Dispose();
+            throw;
+        }
+
+        if (source.IsFailure)
+        {
+            resource.Value.Dispose();
+            throw new InvalidOperationException(source.Error);
+        }
+
+        return new Owned<T>(resource.Value, source.Value);
+    }
+
     private static Maybe<long> GetRemainingLength(Stream stream)
     {
         if (!stream.CanSeek)
@@ -401,6 +412,14 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
         }
 
         return Math.Max(0, stream.Length - stream.Position);
+    }
+
+    /// <summary>The resource of one subscription of <c>FromDisposableAsync</c> with the source built from it: disposing it disposes the resource.</summary>
+    private sealed class Owned<T>(T resource, IByteSource source) : IDisposable where T : IDisposable
+    {
+        public IByteSource Source => source;
+
+        public void Dispose() => resource.Dispose();
     }
 
     /// <summary>The source of <see cref="FromStream(Stream, int)"/>: it reads its stream at its first subscription only.</summary>

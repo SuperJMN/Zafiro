@@ -150,7 +150,28 @@ public static class ByteSourceExtensions
     /// holds the destination open, and the destination is kept.
     /// </remarks>
     public static Task<Result> WriteTo(this IByteSource byteSource, string path, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
-        => WriteToFile(LocalDisk, path, stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken));
+        => WriteToFile(LocalDisk, path, Maybe<string>.None, stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken));
+
+    /// <summary>
+    /// <see cref="WriteTo(IByteSource, string, TimeSpan?, IScheduler?, CancellationToken)"/> with its temporary file in
+    /// <paramref name="temporaryDirectory"/> instead of the destination's directory, for a caller that keeps the files
+    /// of writes in flight apart from its own, such as a store that lists its directory. The temporary directory is
+    /// created when it is missing.
+    /// </summary>
+    /// <remarks>
+    /// Give a directory on the destination's volume: there the final move is a rename, and the destination is
+    /// replaced at once; on another volume the move copies the file, and a crash during the copy leaves the
+    /// destination half-written. The remarks of the path overload apply.
+    /// </remarks>
+    public static Task<Result> WriteTo(this IByteSource byteSource, string path, string temporaryDirectory, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
+    {
+        if (temporaryDirectory == null)
+        {
+            throw new ArgumentNullException(nameof(temporaryDirectory));
+        }
+
+        return WriteToFile(LocalDisk, path, Maybe.From(temporaryDirectory), stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken));
+    }
 
     /// <summary>
     /// <see cref="WriteTo(IByteSource, string, TimeSpan?, IScheduler?, CancellationToken)"/> on the file system
@@ -172,7 +193,7 @@ public static class ByteSourceExtensions
             throw new ArgumentNullException(nameof(destination));
         }
 
-        var written = await WriteToFile(destination.FileSystem, destination.FullName, stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken))
+        var written = await WriteToFile(destination.FileSystem, destination.FullName, Maybe<string>.None, stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken))
             .ConfigureAwait(false);
         destination.Refresh();
         return written;
@@ -184,11 +205,11 @@ public static class ByteSourceExtensions
     /// </summary>
     [Obsolete("Use WriteTo: the consumer owns every chunk an IByteSource emits, so no copy is needed.")]
     public static Task<Result> WriteToSafe(this IByteSource byteSource, string path, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
-        => WriteToFile(LocalDisk, path, stream => byteSource.WriteToSafe(stream, chunkReadTimeout, scheduler, cancellationToken));
+        => WriteToFile(LocalDisk, path, Maybe<string>.None, stream => byteSource.WriteToSafe(stream, chunkReadTimeout, scheduler, cancellationToken));
 
     private static readonly IFileSystem LocalDisk = new global::System.IO.Abstractions.FileSystem();
 
-    private static async Task<Result> WriteToFile(IFileSystem fileSystem, string path, Func<Stream, Task<Result>> write)
+    private static async Task<Result> WriteToFile(IFileSystem fileSystem, string path, Maybe<string> temporaryDirectory, Func<Stream, Task<Result>> write)
     {
         if (path == null)
         {
@@ -197,14 +218,15 @@ public static class ByteSourceExtensions
 
         // The temporary name does not grow with the destination's, so any name the destination may have fits.
         var directory = fileSystem.Path.GetDirectoryName(path);
+        var temporaryParent = temporaryDirectory.GetValueOrDefault(directory ?? string.Empty);
         var random = fileSystem.Path.GetRandomFileName();
-        var temporary = fileSystem.Path.Combine(directory ?? string.Empty, $".{random}.tmp");
+        var temporary = fileSystem.Path.Combine(temporaryParent, $".{random}.tmp");
 
         var created = Result.Try(() =>
         {
-            if (!string.IsNullOrWhiteSpace(directory))
+            foreach (var parent in new[] { directory, temporaryParent }.Where(parent => !string.IsNullOrWhiteSpace(parent)))
             {
-                fileSystem.Directory.CreateDirectory(directory);
+                fileSystem.Directory.CreateDirectory(parent!);
             }
 
             return fileSystem.FileStream.New(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);

@@ -45,7 +45,9 @@ Result<Maybe<IByteSource>> avatar = await storage.Load("cache/avatar.png");
 ## What to expect
 
 - **Keys** are `Zafiro.DivineBytes.Path` values. A key must not be empty, and
-  its segments must not be `.` or `..` or contain `\ : * ? " < > |`. `List`
+  its segments must not be `.` or `..` or contain `\ : * ? " < > |`, and
+  its first segment must not be `.userstorage-staging`, where
+  `LocalUserStorage` keeps the writes in flight. `List`
   matches whole segments: the prefix `settings` lists `settings/ui`, not
   `settings2/x`.
 - **Missing is not an error.** `Load` returns `Maybe.None` for a key that does

@@ -110,6 +110,32 @@ public class WriteToPathTests : IDisposable
         Assert.Equal([1, 2, 3], await File.ReadAllBytesAsync(path));
     }
 
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task A_destination_with_a_name_near_the_longest_allowed_is_written(PathWrite write)
+    {
+        var path = InDirectory(new string('a', 250));
+
+        var result = await write.Run(ByteSource.FromBytes([1, 2, 3]), path, default).WaitAsync(Guard);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal([1, 2, 3], await File.ReadAllBytesAsync(path));
+    }
+
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task A_parent_that_cannot_be_created_fails_without_a_temporary_file_to_report(PathWrite write)
+    {
+        var parent = InDirectory("not-a-directory");
+        await File.WriteAllBytesAsync(parent, Previous);
+
+        var result = await write.Run(ByteSource.FromBytes([1, 2, 3]), global::System.IO.Path.Combine(parent, "out.bin"), default).WaitAsync(Guard);
+
+        Assert.True(result.IsFailure);
+        Assert.DoesNotContain("temporary file", result.Error);
+        Assert.Equal([parent], Directory.GetFileSystemEntries(directory));
+    }
+
     public void Dispose() => Directory.Delete(directory, recursive: true);
 
     private string InDirectory(string relative) => global::System.IO.Path.Combine(directory, relative);

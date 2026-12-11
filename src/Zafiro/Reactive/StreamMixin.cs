@@ -123,9 +123,10 @@ int bufferSize = 1_048_576)
                 signal.Dispose();
                 if (!write.IsCompleted)
                 {
-                    cancellation.Cancel();
-                    // PendingRelease takes a task that never faults, however the write ends.
+                    // PendingRelease takes a task that never faults, however the write ends. It is added before the
+                    // cancellation, because a registration that throws makes Cancel throw.
                     PendingRelease.Add(write.ContinueWith(_ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default));
+                    cancellation.Cancel();
                 }
             });
         });

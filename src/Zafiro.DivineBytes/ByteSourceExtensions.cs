@@ -118,8 +118,9 @@ public static class ByteSourceExtensions
     /// that honours the token, and when the read ends from one that ignores it. A failure that ends the write during
     /// a write to <paramref name="destination"/> cancels that write the same way and arrives when it returns, so the
     /// caller can close the destination as soon as it has the result.
-    /// Known gap: a failure that arrives while a <see cref="ByteSource.Concat(IByteSource[])"/> is opening its
-    /// next part does not wait for that part, which is released shortly after the result.
+    /// Known gaps: a failure that arrives while a <see cref="ByteSource.Concat(IByteSource[])"/> is opening its
+    /// next part does not wait for that part, which is released shortly after the result; nor does one that arrives
+    /// on another thread while the write of the next chunk is being started.
     /// </remarks>
     public static Task<Result> WriteTo(this IByteSource byteSource, Stream destination, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
         => byteSource.WriteToChunked(destination, chunkReadTimeout, scheduler, cancellationToken).LastAsync().ToTask();
@@ -136,7 +137,7 @@ public static class ByteSourceExtensions
     /// the call, absent or with its previous content.
     /// </summary>
     /// <remarks>
-    /// The bytes go to a temporary file, <c>.&lt;file name&gt;.&lt;random&gt;.tmp</c> in the destination's directory,
+    /// The bytes go to a temporary file, <c>.&lt;random&gt;.tmp</c> in the destination's directory,
     /// which is moved over the destination on success and deleted on failure; the result arrives after either.
     /// The volume needs room for the new file while the previous one still exists. The destination becomes a new
     /// file: the permissions, owner and attributes of a previous one are not kept, and a destination that is a
@@ -160,29 +161,37 @@ public static class ByteSourceExtensions
             throw new ArgumentNullException(nameof(path));
         }
 
+        // The temporary name does not grow with the destination's, so any name the destination may have fits.
         var directory = global::System.IO.Path.GetDirectoryName(path);
-        var fileName = global::System.IO.Path.GetFileName(path);
         var random = global::System.IO.Path.GetRandomFileName();
-        var temporary = global::System.IO.Path.Combine(directory ?? string.Empty, $".{fileName}.{random}.tmp");
+        var temporary = global::System.IO.Path.Combine(directory ?? string.Empty, $".{random}.tmp");
 
-        var result = await Result.Try(async () =>
+        var created = Result.Try(() =>
+        {
+            if (!string.IsNullOrWhiteSpace(directory))
             {
-                if (!string.IsNullOrWhiteSpace(directory))
-                {
-                    Directory.CreateDirectory(directory);
-                }
+                Directory.CreateDirectory(directory);
+            }
 
-                Result written;
-                await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    written = await write(stream).ConfigureAwait(false);
-                }
+            return new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        });
 
-                return written.Bind(() => Result.Try(() => File.Move(temporary, path, overwrite: true)));
+        if (created.IsFailure)
+        {
+            return Result.Failure(created.Error);
+        }
+
+        var written = await Result.Try(async () =>
+            {
+                await using var stream = created.Value;
+                return await write(stream).ConfigureAwait(false);
             })
             .ConfigureAwait(false);
 
-        var outcome = result.Bind(moved => moved);
+        var outcome = written
+            .Bind(result => result)
+            .Bind(() => Result.Try(() => File.Move(temporary, path, overwrite: true)));
+
         if (outcome.IsSuccess)
         {
             return outcome;
@@ -191,6 +200,6 @@ public static class ByteSourceExtensions
         var removed = Result.Try(() => File.Delete(temporary));
         return removed.IsSuccess
             ? outcome
-            : Result.Failure($"{outcome.Error}. The temporary file {temporary} could not be deleted: {removed.Error}");
+            : Result.Failure($"{outcome.Error} (the temporary file {temporary} could not be deleted: {removed.Error})");
     }
 }

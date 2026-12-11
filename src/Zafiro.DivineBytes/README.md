@@ -57,7 +57,9 @@ Result         sent  = await source.WriteTo(outputStream, cancellationToken: ct)
 `WriteTo` takes a timeout per chunk and a scheduler before the cancellation
 token, so pass the token by name. It stops at the first failure, and returns a
 failed write, an error of the source, the timeout and cancellation as a failed
-`Result`: it never throws.
+`Result`: it never throws. `WriteTo(path)` writes to a temporary file beside
+the destination and moves it over the destination only once the whole source is
+written: on failure or cancellation the destination is as it was before.
 
 For large data, process chunks as they arrive without buffering everything:
 

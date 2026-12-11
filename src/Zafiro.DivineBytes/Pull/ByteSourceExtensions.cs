@@ -44,25 +44,33 @@ internal static partial class ByteSourceExtensions
     /// <summary>
     /// The chunks of a source as a cold observable: each subscription is one read, and disposing it cancels the
     /// read. It asks for the next chunk when <c>OnNext</c> returns, so a synchronous observer sets the pace. A
-    /// failed read is an <c>OnError</c>.
+    /// failed read is an <c>OnError</c>, and a completion or an error arrives once what the read acquired is
+    /// released; disposing the subscription does not wait for that release.
     /// </summary>
+    /// <remarks>
+    /// The read starts on the thread pool, once <c>Subscribe</c> has returned: an observer that stops at a chunk,
+    /// such as <c>FirstAsync</c>, holds its subscription only then, so a read that started inside <c>Subscribe</c>
+    /// would go on to the end of a source that does not wait.
+    /// </remarks>
     /// <param name="source">The source to read.</param>
     public static IObservable<ReadOnlyMemory<byte>> ToObservable(this IByteSource source)
     {
         ArgumentNullException.ThrowIfNull(source);
 
-        return Observable.Create<ReadOnlyMemory<byte>>(async (observer, cancellationToken) =>
-        {
-            await foreach (var chunk in source.Chunks.WithCancellation(cancellationToken).ConfigureAwait(false))
+        return Observable.Create<ReadOnlyMemory<byte>>((observer, cancellationToken) => Task.Run(
+            async () =>
             {
-                observer.OnNext(chunk);
-
-                // A source in memory does not wait, so it would not see that the observer has left.
-                if (cancellationToken.IsCancellationRequested)
+                await foreach (var chunk in source.Chunks.WithCancellation(cancellationToken).ConfigureAwait(false))
                 {
-                    break;
+                    observer.OnNext(chunk);
+
+                    // A source in memory does not wait, so it would not see that the observer has left.
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
                 }
-            }
-        });
+            },
+            cancellationToken));
     }
 }

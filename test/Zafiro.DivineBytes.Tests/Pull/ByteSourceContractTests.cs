@@ -21,6 +21,8 @@ public class ByteSourceContractTests
 
     public static TheoryData<Factory> FactoriesOverAResource => new(AllFactories.Where(factory => factory.OpensPerRead > 0));
 
+    public static TheoryData<Factory> FactoriesThatReleaseAStoppedRead => new(AllFactories.Where(factory => factory.OpensPerRead > 0 && factory.ReleasesAStoppedRead));
+
     public static TheoryData<Factory> FactoriesWithALength => new(AllFactories.Where(factory => factory.KnowsItsLength));
 
     public static TheoryData<Factory> FactoriesThatOpenInATask => new(AllFactories.Where(factory => factory.OpensInATask));
@@ -88,6 +90,8 @@ public class ByteSourceContractTests
         new("Progress", 1, false, probe => StreamSource(probe).Progress(Observer.Create<long>(_ => { }))),
         new("Progress to an observable", 1, false, probe => StreamSource(probe).Progress(out _)),
         new("Progress with a length", 1, true, probe => LengthSource(probe).Progress(out _)),
+        new("FromObservable of ToObservable", 1, false, probe => RoundTrip(StreamSource(probe)), ReleasesAStoppedRead: false),
+        new("FromObservable of ToObservable with a length", 1, true, probe => RoundTrip(LengthSource(probe)), ReleasesAStoppedRead: false),
     ];
 
     private static FailingSource[] AllSourcesThatFail =>
@@ -138,6 +142,8 @@ public class ByteSourceContractTests
         new("Count passing through a source that fails", 0, probe => ByteSource.Failed(Probe.Failure).Count(out _)),
         new("Progress of a source that fails", 0, probe => ByteSource.Failed(Probe.Failure).Progress(out _)),
         new("Progress whose observer throws", 1, probe => StreamSource(probe).Progress(Observer.Create<long>(_ => throw new IOException(Probe.Failure)))),
+        new("FromObservable of an observable that fails", 0, _ => DivineBytes.ByteSource.FromObservable(global::System.Reactive.Linq.Observable.Throw<ReadOnlyMemory<byte>>(new IOException(Probe.Failure)))),
+        new("FromObservable of ToObservable of a source that fails", 1, probe => RoundTrip(StreamSource(probe).Append(ByteSource.Failed(Probe.Failure)))),
     ];
 
     [Theory]
@@ -276,7 +282,7 @@ public class ByteSourceContractTests
     }
 
     [Theory]
-    [MemberData(nameof(FactoriesOverAResource))]
+    [MemberData(nameof(FactoriesThatReleaseAStoppedRead))]
     public async Task What_a_read_that_stops_early_opened_is_released_when_its_await_returns(Factory factory)
     {
         var probe = factory.NewProbe();
@@ -290,7 +296,7 @@ public class ByteSourceContractTests
     }
 
     [Theory]
-    [MemberData(nameof(FactoriesOverAResource))]
+    [MemberData(nameof(FactoriesThatReleaseAStoppedRead))]
     public async Task What_a_read_cancelled_between_chunks_opened_is_released_when_its_await_returns(Factory factory)
     {
         var probe = factory.NewProbe();
@@ -376,15 +382,19 @@ public class ByteSourceContractTests
 
     private static IByteSource LengthSource(Probe probe) => ByteSource.FromStreamFactory(probe.OpenStream, probe.Content.LongLength, Probe.ChunkSize);
 
+    /// <summary>A source read through Rx and back, through the public <c>FromObservable</c>.</summary>
+    private static IByteSource RoundTrip(IByteSource source) => DivineBytes.ByteSource.FromObservable(source.ToObservable(), source.Length);
+
     private static IByteSource PartSource(Probe probe, Range range, Maybe<long> length = default) => ByteSource.FromStreamFactory(() => probe.OpenStream(range), length, Probe.ChunkSize);
 
     /// <summary>
     /// A pull factory, the resources one read of its source opens, whether its source has a
     /// <see cref="IByteSource.Length"/>, whether it opens them in a task, which waits until the probe lets it
     /// open, the text its source yields, and the resources one read opens when the content fails after its first
-    /// chunk every time it is read.
+    /// chunk every time it is read, and whether a read that stops before its end has released what it opened when
+    /// its await returns: a source read through Rx releases it later, since disposing a subscription does not wait.
     /// </summary>
-    public sealed record Factory(string Name, int OpensPerRead, bool KnowsItsLength, Func<Probe, IByteSource> Create, bool OpensInATask = false, string Text = DefaultText, int OpensOfAFailingRead = 1)
+    public sealed record Factory(string Name, int OpensPerRead, bool KnowsItsLength, Func<Probe, IByteSource> Create, bool OpensInATask = false, string Text = DefaultText, int OpensOfAFailingRead = 1, bool ReleasesAStoppedRead = true)
     {
         public Probe NewProbe(bool failsAfterTheFirstChunk = false, bool opensWhenLetOpen = false) => new(Text, failsAfterTheFirstChunk, opensWhenLetOpen);
 

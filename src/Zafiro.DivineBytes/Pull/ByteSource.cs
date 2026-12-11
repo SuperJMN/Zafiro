@@ -324,9 +324,10 @@ internal static partial class ByteSource
 
     /// <summary>
     /// A source over an observable of chunks. A read subscribes once, unless its token is already cancelled, and
-    /// disposes the subscription when it ends by any path. An observable cannot be slowed, so the read queues what the observable has pushed and the reader
-    /// has not asked for yet: an observable that never waits is held whole. The queue is dropped when the read
-    /// ends.
+    /// disposes the subscription when it ends by any path. An observable cannot be slowed, so the read queues what
+    /// the observable has pushed and the reader has not asked for yet: an observable that never waits is held whole.
+    /// The queue is dropped when the read ends. Disposing the subscription does not wait for what the observable
+    /// acquired to be released, so a read that stops early does not either.
     /// </summary>
     /// <param name="chunks">A cold observable that yields the whole content to every subscription, releases what the subscription acquired when it is disposed, and never writes a memory it has pushed.</param>
     /// <param name="length">The number of bytes of every read, when it is known without subscribing. It is not checked.</param>
@@ -346,6 +347,8 @@ internal static partial class ByteSource
                 () => pushed.Writer.TryComplete());
             await foreach (var chunk in pushed.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
             {
+                // What the observable has already pushed does not wait, so it would not see the cancellation.
+                cancellationToken.ThrowIfCancellationRequested();
                 yield return chunk;
             }
         }

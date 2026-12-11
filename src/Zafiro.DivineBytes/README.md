@@ -59,7 +59,10 @@ IByteSource leased   = ByteSource.Using(                                // a res
 ```
 
 `ByteSource.FromChunks` builds a source from such a sequence, for whoever writes
-an operator.
+an operator. `ByteSource.FromObservable` builds one from a cold
+`IObservable<ReadOnlyMemory<byte>>`: each read subscribes once and disposes the
+subscription when it ends. An observable cannot be slowed, so a read queues what
+it pushes ahead of the reader, without a limit, and drops the queue when it ends.
 
 Over `Chunks`, a transformation and a consumer are values too. A `Pipe` turns a
 source into another, a `Sink<T>` consumes one read into a `T`, and

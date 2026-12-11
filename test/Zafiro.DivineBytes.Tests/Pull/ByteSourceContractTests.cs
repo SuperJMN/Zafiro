@@ -14,6 +14,9 @@ namespace Zafiro.DivineBytes.Pull.Tests;
 public class ByteSourceContractTests
 {
     private const string DefaultText = "The quick brown fox jumps over the lazy dog";
+
+    /// <summary>Lines of 7 characters, so that each line with its terminator is one chunk of <see cref="Probe.ChunkSize"/> bytes.</summary>
+    private const string LinesText = "line 01\nline 02\nline 03\nline 04\nline 05\n";
     private static readonly Uri Address = new("http://example.com/content");
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(10);
 
@@ -109,6 +112,7 @@ public class ByteSourceContractTests
         new("Progress with a length", 1, true, probe => LengthSource(probe).Progress(out _)),
         new("FromObservable of ToObservable", 1, false, probe => RoundTrip(StreamSource(probe)), ReleasesAStoppedRead: false),
         new("FromObservable of ToObservable with a length", 1, true, probe => RoundTrip(LengthSource(probe)), ReleasesAStoppedRead: false),
+        new("FromLines of Lines", 1, false, probe => DivineBytes.ByteSource.FromLines(StreamSource(probe).Lines()), Text: LinesText),
     ];
 
     private static FailingSource[] AllSourcesThatFail =>
@@ -162,6 +166,7 @@ public class ByteSourceContractTests
         new("Progress whose observer throws", 1, probe => StreamSource(probe).Progress(Observer.Create<long>(_ => throw new IOException(Probe.Failure)))),
         new("FromObservable of an observable that fails", 0, _ => DivineBytes.ByteSource.FromObservable(global::System.Reactive.Linq.Observable.Throw<ReadOnlyMemory<byte>>(new IOException(Probe.Failure)))),
         new("FromObservable of ToObservable of a source that fails", 1, probe => RoundTrip(StreamSource(probe).Append(ByteSource.Failed(Probe.Failure)))),
+        new("FromLines of Lines of a source that fails", 1, probe => DivineBytes.ByteSource.FromLines(StreamSource(probe).Append(ByteSource.Failed(Probe.Failure)).Lines())),
     ];
 
     private static StatedLength[] AllStatedLengths =>

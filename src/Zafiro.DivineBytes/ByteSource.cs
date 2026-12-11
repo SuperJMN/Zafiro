@@ -479,6 +479,24 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
         return Pull.ByteSource.FromObservable(chunks, length);
     }
 
+    /// <summary>
+    /// Creates a source over text lines. A read enumerates <paramref name="lines"/> with its token and yields each
+    /// line followed by <paramref name="newLine"/>, encoded with <paramref name="encoding"/> (UTF-8 when it is null,
+    /// without a preamble), one chunk per line. A null line is written as an empty one. The source has no length.
+    /// </summary>
+    /// <remarks>
+    /// Every read enumerates <paramref name="lines"/> again, so the source can be read again when it can, and
+    /// disposes its enumerator when the read ends by any path. What the enumeration throws fails the read.
+    /// <para><inheritdoc cref="FromChunks" path="/remarks/node()" /></para>
+    /// </remarks>
+    /// <param name="lines">The lines of the content, without their terminator.</param>
+    /// <param name="encoding">The encoding of the bytes.</param>
+    /// <param name="newLine">The terminator written after each line.</param>
+    public static IByteSource FromLines(IAsyncEnumerable<string> lines, Encoding? encoding = null, string newLine = "\n")
+    {
+        return Pull.ByteSource.FromLines(lines, encoding, newLine);
+    }
+
     /// <summary>Creates a source whose every read fails with <paramref name="error"/>. It has no length.</summary>
     /// <param name="error">The error of every read. It is not empty.</param>
     public static IByteSource Failed(string error)

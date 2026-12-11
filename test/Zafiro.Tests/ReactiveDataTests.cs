@@ -55,14 +55,14 @@ namespace Zafiro.Tests
         }
 
         [Fact]
-        public void ToObservable_disposes_the_stream_before_it_signals_the_completion()
+        public async Task ToObservable_disposes_the_stream_before_it_signals_the_completion()
         {
             var stream = new MemoryStream(new byte[] { 1, 2, 3 });
-            bool? readableAtCompletion = null;
+            var readableAtCompletion = new TaskCompletionSource<bool>();
 
-            stream.ToObservable(1).ToList().Subscribe(_ => { }, () => readableAtCompletion = stream.CanRead);
+            using var subscription = stream.ToObservable(1).Subscribe(_ => { }, () => readableAtCompletion.SetResult(stream.CanRead));
 
-            Assert.False(readableAtCompletion);
+            Assert.False(await readableAtCompletion.Task.WaitAsync(TimeSpan.FromSeconds(10)));
         }
 
         [Fact]
@@ -92,7 +92,7 @@ namespace Zafiro.Tests
         {
             var stream = new MemoryStream(new byte[] { 1, 2, 3 });
 
-            await Assert.ThrowsAnyAsync<Exception>(async () => await stream.ToObservable(-1).ToList());
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(async () => await stream.ToObservable(-1).ToList());
 
             Assert.False(stream.CanRead);
         }

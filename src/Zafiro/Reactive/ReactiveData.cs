@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Buffers;
 using System.IO;
-using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Threading;
@@ -41,12 +40,11 @@ public static class ReactiveData
     /// subscription disposed before the reading has started disposes the stream at once.
     /// </para>
     /// <para>
-    /// Reading starts once <c>Subscribe</c> has returned, so that an observer that unsubscribes at a chunk stops
-    /// the reading at that chunk, also when the reads complete synchronously. A subscription made on a thread
-    /// where Rx is subscribing (inside an operator, <c>await</c> or a subscription that starts in one) reads when
-    /// that subscription is in place, still inside the outermost <c>Subscribe</c>. Any other subscription reads
-    /// on the thread pool; there, chunks that are read before the caller holds the subscription are still read
-    /// after an unsubscription at the first one.
+    /// Reading runs on the thread pool, never inside <c>Subscribe</c>, also when the reads complete synchronously:
+    /// a subscriber may block its own thread until the chunks arrive, and an observer that unsubscribes at a chunk
+    /// stops the reading at that chunk once it holds the subscription. An observer that unsubscribes at the very
+    /// first chunk holds it as soon as its <c>Subscribe</c> call returns; chunks read in between, if any, are not
+    /// delivered.
     /// </para>
     /// <para>
     /// A read that fails, or that the stream cancels by itself, is an <c>OnError</c>.
@@ -133,17 +131,9 @@ public static class ReactiveData
         {
             var reading = new Reading(stream, bufferSize, observer);
 
-            // The reading starts once this call has returned, when the observer can hold the subscription: on
-            // Rx's trampoline when it runs on this thread, which is when every subscription under way on it is in
-            // place, and on the thread pool otherwise.
-            if (CurrentThreadScheduler.IsScheduleRequired)
-            {
-                Task.Run(reading.Start);
-            }
-            else
-            {
-                CurrentThreadScheduler.Instance.Schedule(reading.Start);
-            }
+            // The reading leaves this call, which has to return for the observer to hold the subscription, and
+            // does not wait on this thread, which the subscriber may block until the chunks arrive.
+            Task.Run(reading.Start);
 
             return reading;
         }

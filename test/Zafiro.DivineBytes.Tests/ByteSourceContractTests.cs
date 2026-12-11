@@ -232,16 +232,19 @@ public class ByteSourceContractTests
         private Action Open()
         {
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var done = 0;
             lock (gate)
             {
                 releases.Add(release.Task);
             }
 
+            // Counted before the task ends: a release can come from another thread than the one that waits for it.
             return () =>
             {
-                if (release.TrySetResult())
+                if (Interlocked.Exchange(ref done, 1) == 0)
                 {
                     Interlocked.Increment(ref released);
+                    release.SetResult();
                 }
             };
         }

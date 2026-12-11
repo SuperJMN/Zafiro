@@ -11,8 +11,10 @@ namespace Zafiro.Reactive;
 /// that disposes: Rx operators dispose their sources on the thread that disposes them.
 /// </summary>
 /// <remarks>
-/// A disposal that an operator moves to another thread (<c>SubscribeOn</c>) adds nothing: its releases are not
-/// waited for, as with any subscription disposed outside <see cref="Of"/>.
+/// A disposal made outside <see cref="Of"/> adds nothing, so its releases are not waited for: one that an operator
+/// moves to another thread (<c>SubscribeOn</c>), and one that an operator makes itself before it signals its own
+/// error, as Rx's <c>Timeout</c> does. A pipeline that has to wait signals such an error with <c>TakeUntil</c>,
+/// which hands it downstream first.
 /// </remarks>
 internal static class PendingRelease
 {

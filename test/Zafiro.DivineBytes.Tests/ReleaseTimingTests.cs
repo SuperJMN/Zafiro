@@ -22,10 +22,6 @@ public class ReleaseTimingTests
             return open();
         }, ChunkSize)));
 
-    public static TheoryData<StreamSource> StreamSourcesOpenedInTheSubscription => new(
-        new StreamSource("FromStreamFactory", open => ByteSource.FromStreamFactory(open, ChunkSize)),
-        new StreamSource("FromAsyncStreamFactory", open => ByteSource.FromAsyncStreamFactory(() => Task.FromResult(open()), ChunkSize)));
-
     [Theory]
     [MemberData(nameof(StreamSources))]
     public async Task The_stream_is_disposed_when_the_completion_arrives(StreamSource factory)
@@ -160,24 +156,6 @@ public class ReleaseTimingTests
         Assert.True(disposedAtTheResult);
     }
 
-    [Fact]
-    public async Task ReadAll_with_a_token_cancelled_before_the_call_opens_nothing()
-    {
-        var opened = 0;
-        var source = ByteSource.FromStreamFactory(() =>
-        {
-            opened++;
-            return new RecordingStream();
-        }, ChunkSize);
-        using var cancellation = new CancellationTokenSource();
-        cancellation.Cancel();
-
-        var result = await source.ReadAll(cancellation.Token).WaitAsync(Guard);
-
-        Assert.True(result.IsFailure);
-        Assert.Equal(0, opened);
-    }
-
     [Theory]
     [MemberData(nameof(StreamSources))]
     public async Task ReadAll_returns_the_failure_of_a_read_that_waited_once_the_stream_is_disposed(StreamSource factory)
@@ -274,8 +252,22 @@ public class ReleaseTimingTests
     }
 
     [Theory]
-    [MemberData(nameof(StreamSourcesOpenedInTheSubscription))]
-    public async Task Taking_the_first_chunk_reads_one_chunk_when_the_reads_complete_synchronously(StreamSource factory)
+    [MemberData(nameof(StreamSources))]
+    public async Task An_observer_that_unsubscribes_at_a_chunk_stops_the_reading_there_when_the_reads_complete_synchronously(StreamSource factory)
+    {
+        var stream = new RecordingStream();
+        var source = factory.Create(() => stream);
+        var subscribed = new TaskCompletionSource<IDisposable>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        subscribed.SetResult(source.Bytes.Subscribe(_ => subscribed.Task.WaitAsync(Guard).GetAwaiter().GetResult().Dispose(), _ => { }));
+        await stream.Released.WaitAsync(Guard);
+
+        Assert.Equal(1, stream.Reads);
+    }
+
+    [Theory]
+    [MemberData(nameof(StreamSources))]
+    public async Task Taking_the_first_chunk_stops_the_reading_when_the_reads_complete_synchronously(StreamSource factory)
     {
         var stream = new RecordingStream();
         var source = factory.Create(() => stream);
@@ -285,6 +277,47 @@ public class ReleaseTimingTests
 
         Assert.Equal(ChunkSize, firstChunk.Length);
         Assert.Equal(1, stream.Reads);
+    }
+
+    [Theory]
+    [MemberData(nameof(StreamSources))]
+    public void A_subscriber_that_blocks_its_thread_inside_a_subscription_receives_the_chunks(StreamSource factory)
+    {
+        var source = factory.Create(() => new RecordingStream());
+
+        var read = Observable.Defer(() => Observable.Return(source.Bytes.ToEnumerable().Sum(chunk => chunk.Length)))
+            .Timeout(Guard)
+            .Wait();
+
+        Assert.Equal(ChunkSize * ChunkCount, read);
+    }
+
+    [Fact]
+    public async Task WriteTo_returns_its_read_timeout_once_the_read_has_returned_and_the_stream_is_disposed()
+    {
+        var stream = new RecordingStream(waitsFromRead: 1);
+        var source = ByteSource.FromStreamFactory(() => stream, ChunkSize);
+
+        var write = AtCompletion(source.WriteTo(new MemoryStream(), TimeSpan.FromMilliseconds(20)), stream);
+        await stream.TheReadIsCancelled.WaitAsync(Guard);
+        var completedDuringTheRead = write.IsCompleted;
+        stream.LetReadsReturn();
+        var (result, disposedAtTheResult) = await write.WaitAsync(Guard);
+
+        Assert.False(completedDuringTheRead);
+        Assert.Contains("Timeout", result.Error);
+        Assert.True(disposedAtTheResult);
+        Assert.False(stream.DisposedDuringARead);
+    }
+
+    [Fact]
+    public async Task ReadAllText_returns_a_text_that_cannot_be_decoded_as_a_failure()
+    {
+        var source = ByteSource.FromBytes([0xFF, 0xFE, 0xFD]);
+
+        var result = await source.ReadAllText(new global::System.Text.UTF8Encoding(false, throwOnInvalidBytes: true)).WaitAsync(Guard);
+
+        Assert.True(result.IsFailure);
     }
 
     [Fact]

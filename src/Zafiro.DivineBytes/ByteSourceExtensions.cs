@@ -75,7 +75,7 @@ public static class ByteSourceExtensions
 
         var bytes = await source.ReadAll(cancellationToken).ConfigureAwait(false);
 
-        return bytes.Map((encoding ?? Encoding.UTF8).GetString);
+        return bytes.Bind(content => Result.Try(() => (encoding ?? Encoding.UTF8).GetString(content)));
     }
 
     /// <summary>
@@ -111,9 +111,9 @@ public static class ByteSourceExtensions
     /// </summary>
     /// <remarks>
     /// The result arrives once the source has released what it opened, as the contract of <see cref="IByteSource"/>
-    /// says. A failure that ends the write during a read of a stream cancels that read through its token and
-    /// arrives when the read returns: at once from a stream that honours the token, and when the read ends from
-    /// one that ignores it, the read timeout included.
+    /// says. A failure that ends the write during a read of a stream (a failed write, the read timeout, the
+    /// cancellation) cancels that read through its token and arrives when the read returns: at once from a stream
+    /// that honours the token, and when the read ends from one that ignores it.
     /// </remarks>
     public static Task<Result> WriteTo(this IByteSource byteSource, Stream destination, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
         => byteSource.WriteToChunked(destination, chunkReadTimeout, scheduler, cancellationToken).LastAsync().ToTask();

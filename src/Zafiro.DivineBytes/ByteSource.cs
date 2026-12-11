@@ -276,6 +276,18 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
         Maybe<long> length,
         int bufferSize = DefaultBufferSize)
     {
+        return FromAsyncStreamFactory(_ => streamFactory(), length, bufferSize);
+    }
+
+    /// <summary>
+    /// The source of <see cref="FromAsyncStreamFactory(Func{Task{Stream}}, int)"/> for a factory that can be stopped:
+    /// the token it is given is cancelled when the subscription that called it is disposed.
+    /// </summary>
+    internal static IByteSource FromAsyncStreamFactory(
+        Func<CancellationToken, Task<Stream>> streamFactory,
+        Maybe<long> length,
+        int bufferSize = DefaultBufferSize)
+    {
         return new ByteSource(Observable.FromAsync(streamFactory).SelectMany(stream => stream.ToObservable(bufferSize)), length);
     }
 

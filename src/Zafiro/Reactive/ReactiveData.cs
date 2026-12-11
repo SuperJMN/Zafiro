@@ -50,8 +50,11 @@ public static class ReactiveData
     /// </para>
     /// <para>
     /// A read that fails, or that the stream cancels by itself, is an <c>OnError</c>, and so is what the observer
-    /// throws from <c>OnNext</c>. What it throws from <c>OnCompleted</c> or <c>OnError</c> is not caught: it is
-    /// an unhandled exception of the thread pool, as with a source of Rx that runs on a scheduler.
+    /// throws from <c>OnNext</c>, unless that exception disposed the subscription on its way, as the observers
+    /// that Rx's operators and <c>Observable.Create</c> wrap do: then the stream is disposed and nothing is
+    /// signalled. What the observer throws from <c>OnCompleted</c> or <c>OnError</c> is not caught: it is an
+    /// unhandled exception of the thread pool, as with a source of Rx that runs on a scheduler. A subscription
+    /// with no <c>onError</c> rethrows the error it is given, so it is one of those.
     /// </para>
     /// </remarks>
     /// <param name="stream">The stream to convert. The observable owns it once it is subscribed.</param>

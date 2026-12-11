@@ -15,6 +15,9 @@ namespace Zafiro.Reactive;
 /// moves to another thread (<c>SubscribeOn</c>), and one that an operator makes itself before it signals its own
 /// error, as Rx's <c>Timeout</c> does. A pipeline that has to wait signals such an error with <c>TakeUntil</c>,
 /// which hands it downstream first.
+/// Nor is a subscription that another thread is making at that moment and that its operator does not hold yet,
+/// such as the next part of a <c>Concat</c>, which is subscribed on the thread that completed the part before:
+/// the operator disposes it when it receives it, on that thread and outside <see cref="Of"/>.
 /// </remarks>
 internal static class PendingRelease
 {

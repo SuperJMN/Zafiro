@@ -365,6 +365,95 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
             length);
     }
 
+    /// <summary>The size of the chunks of a source of the pull factories that is not told another one: 64 KiB.</summary>
+    public const int DefaultChunkSize = Pull.ByteSource.DefaultChunkSize;
+
+    /// <summary>A source with no bytes, whose length is 0.</summary>
+    /// <inheritdoc cref="FromChunks" path="/remarks" />
+    public static IByteSource Empty => Pull.ByteSource.Empty;
+
+    /// <summary>
+    /// Creates a source over a sequence of chunks that is pulled, for whoever writes an operator. A read enumerates
+    /// what <paramref name="read"/> returns for its token, and drops the empty chunks.
+    /// </summary>
+    /// <remarks>
+    /// This source implements <see cref="IByteSource.Chunks"/>, and a reader of them gets the next chunk only when
+    /// it asks, and has what the read acquired released when the disposal of its enumerator completes.
+    /// <see cref="IByteSource.Bytes"/> reads those chunks, each copied into a new array: a completion or an error
+    /// arrives once what the read acquired is released, but a subscription that is disposed does not wait for that
+    /// release, and neither do the operations over <see cref="IByteSource.Bytes"/> that return a <c>Result</c>, such
+    /// as <c>ReadAll</c> and <c>WriteTo</c>, when they are cancelled.
+    /// </remarks>
+    /// <param name="read">
+    /// Starts a read of the whole content; it is called at the first <c>MoveNextAsync</c> of each read. What the
+    /// read acquired is released when its enumerator is disposed, and a chunk is never written again once it is
+    /// yielded.
+    /// </param>
+    /// <param name="length">The number of bytes of every read, when it is known without reading. It is not checked.</param>
+    public static IByteSource FromChunks(Func<CancellationToken, IAsyncEnumerable<ReadOnlyMemory<byte>>> read, Maybe<long> length = default)
+    {
+        return Pull.ByteSource.FromChunks(read, length);
+    }
+
+    /// <summary>
+    /// Creates a source over what a function writes to a stream, such as an archive writer. A read runs
+    /// <paramref name="write"/> on the thread pool against a stream whose every write waits until the reader asks
+    /// for the next chunk, so one chunk is in flight. The bytes of each write are copied into the chunk.
+    /// </summary>
+    /// <remarks>
+    /// When the read ends before the writer does, the token of the writer is cancelled, a write that waits or
+    /// comes later fails with an <see cref="OperationCanceledException"/>, and the disposal of the read completes
+    /// once the task of <paramref name="write"/> has ended. A writer that ignores its token and stops writing
+    /// keeps that disposal waiting. A failed <see cref="Result"/> or an exception of the writer fails the read.
+    /// <para><inheritdoc cref="FromChunks" path="/remarks/node()" /></para>
+    /// </remarks>
+    /// <param name="write">Writes the whole content to the stream on every call, and observes the token.</param>
+    /// <param name="length">The number of bytes of every read, when it is known without writing them. It is not checked.</param>
+    public static IByteSource FromWriter(Func<Stream, CancellationToken, Task<Result>> write, Maybe<long> length = default)
+    {
+        return Pull.ByteSource.FromWriter(write, length);
+    }
+
+    /// <summary>
+    /// Creates a source that is decided when it is read. A read calls <paramref name="factory"/> with its token and
+    /// reads the source it returns; a failed <see cref="Result"/> fails the read.
+    /// </summary>
+    /// <inheritdoc cref="FromChunks" path="/remarks" />
+    /// <param name="factory">Gives the source to read on every call.</param>
+    /// <param name="length">The number of bytes of every read, when it is known without calling the factory. It is not checked.</param>
+    public static IByteSource Defer(Func<CancellationToken, Task<Result<IByteSource>>> factory, Maybe<long> length = default)
+    {
+        return Pull.ByteSource.Defer(factory, length);
+    }
+
+    /// <summary>
+    /// Creates a source over a resource that each read acquires and releases. A read calls
+    /// <paramref name="acquire"/> with its token, reads the source that <paramref name="use"/> builds from the
+    /// resource, and disposes the resource once that read has ended by any path, also when <paramref name="use"/>
+    /// throws; with <c>DisposeAsync</c> when the resource is an <see cref="IAsyncDisposable"/>.
+    /// </summary>
+    /// <remarks>
+    /// A failed <see cref="Result"/> of <paramref name="acquire"/> fails the read, and there is nothing to dispose.
+    /// A resource that arrives once the token is cancelled is disposed without being used. When building the source
+    /// from the resource can fail, <paramref name="use"/> returns a <see cref="Defer"/>.
+    /// <para><inheritdoc cref="FromChunks" path="/remarks/node()" /></para>
+    /// </remarks>
+    /// <typeparam name="T">The type of the resource.</typeparam>
+    /// <param name="acquire">Acquires a new resource on every call. The source owns it.</param>
+    /// <param name="use">Builds the source to read from the resource.</param>
+    /// <param name="length">The number of bytes of every read, when it is known without acquiring the resource. It is not checked.</param>
+    public static IByteSource Using<T>(Func<CancellationToken, Task<Result<T>>> acquire, Func<T, IByteSource> use, Maybe<long> length = default) where T : IDisposable
+    {
+        return Pull.ByteSource.Using(acquire, use, length);
+    }
+
+    /// <summary>Creates a source whose every read fails with <paramref name="error"/>. It has no length.</summary>
+    /// <param name="error">The error of every read.</param>
+    public static IByteSource Failed(string error)
+    {
+        return Pull.ByteSource.Failed(error);
+    }
+
     /// <summary>
     /// Subscribes to the underlying IObservable of byte arrays.
     /// </summary>

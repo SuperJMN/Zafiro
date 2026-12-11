@@ -661,7 +661,7 @@ have: `ToStream()`, an awaited `WriteTo(stream)`, or an awaited `Sha256()`,
 `Crc32()` or `Count()` whose value goes to a `var`. The compiler does not
 find those: each consumer migration searches for them, for instance
 `git grep -n -E "\.(Take|Skip|Count|Retry|Finally|Timeout)\("` over the
-files that name `IByteSource`, and #185 puts this table in its "Breaking
+files that use `Zafiro.DivineBytes`, and #185 puts this table in its "Breaking
 changes".
 
 ## 11. Cost model
@@ -704,7 +704,7 @@ enumerator for memory-backed sources.
 
 | Part | Issue |
 |---|---|
-| `Chunks` on `IByteSource`, the two adapters, the base class, `InternalsVisibleTo`, the factories of section 3 except `FromObservable` and `FromLines`, `WithLength`. The HTTP source is among them, as the internal `Zafiro.DivineBytes.Pull.ByteSource.FromUri(Uri, HttpClient)` | #178 |
+| `Chunks` on `IByteSource`, the two adapters, the base class, `InternalsVisibleTo`, the factories of section 3 except `Concat`, `FromObservable` and `FromLines`, `WithLength`. The HTTP source is among them, as the internal `Zafiro.DivineBytes.Pull.ByteSource.FromUri(Uri, HttpClient)` | #178 |
 | `Pipe`, `Sink<T>`, `Sink.Fold`, `Zip`, `FromReader`, `Through`, `Into`, `Run`, `Tee` | #196 |
 | `Concat`, `Append`, `Take`, `Skip`, `Rechunk`, `Finally`, `Timeout`, `Retry` and their pipes | #179 |
 | `Compressed`, `Sha256`, `Crc32`, `Count`, `Progress`, the compression pipes, `Pipe.Encode`, `Sink.Sha256`, `Sink.Crc32`, `Sink.Count` | #180 |

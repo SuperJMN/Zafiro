@@ -76,6 +76,51 @@ public class ObservableFactoryTests
     }
 
     [Fact]
+    public async Task Unsubscribing_while_the_factory_runs_cancels_its_token_and_disposes_the_resource_it_still_produces()
+    {
+        var resource = new Resource();
+        var tokenCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var produce = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var contentBuilt = false;
+
+        ObservableFactory.UsingAsync(async cancellationToken =>
+            {
+                cancellationToken.Register(() => tokenCancelled.SetResult());
+                await produce.Task;
+                return resource;
+            }, _ =>
+            {
+                contentBuilt = true;
+                return Observable.Return(1);
+            })
+            .Subscribe(_ => { }, _ => { })
+            .Dispose();
+        await tokenCancelled.Task.WaitAsync(Guard);
+        produce.SetResult();
+        await resource.Disposed.WaitAsync(Guard);
+
+        Assert.Equal(1, resource.Disposals);
+        Assert.False(contentBuilt);
+    }
+
+    [Fact]
+    public async Task The_token_of_the_factory_is_not_cancelled_while_the_subscription_lives()
+    {
+        var tokenWhenProducing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var emitted = await ObservableFactory.UsingAsync(async cancellationToken =>
+            {
+                await Task.Yield();
+                tokenWhenProducing.SetResult(cancellationToken.IsCancellationRequested);
+                return new Resource();
+            }, _ => Observable.Return(1))
+            .ToList().ToTask().WaitAsync(Guard);
+
+        Assert.Equal([1], emitted);
+        Assert.False(await tokenWhenProducing.Task);
+    }
+
+    [Fact]
     public async Task On_unsubscription_the_resource_is_disposed_after_the_content_releases_what_it_left_pending()
     {
         var events = new List<string>();

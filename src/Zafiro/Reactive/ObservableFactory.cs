@@ -28,6 +28,24 @@ public static class ObservableFactory
         Func<TResource, IObservable<TSource>> observableFactory)
         where TResource : IDisposable
     {
+        return UsingAsync(_ => resourceFactoryAsync(), observableFactory);
+    }
+
+    /// <summary>
+    /// Creates an observable that, for each subscription, creates a resource with <paramref name="resourceFactoryAsync"/>,
+    /// emits what <paramref name="observableFactory"/> builds from it and disposes it exactly once. The token the
+    /// factory is given is cancelled when the subscription is disposed.
+    /// </summary>
+    /// <remarks>
+    /// The resource is owned as <see cref="UsingAsync{TSource,TResource}(Func{Task{TResource}}, Func{TResource, IObservable{TSource}})"/>
+    /// says. A factory that stops when its token is cancelled fails after the subscription was disposed, so its
+    /// error is dropped; one that produces its resource anyway has it disposed once it arrives.
+    /// </remarks>
+    public static IObservable<TSource> UsingAsync<TSource, TResource>(
+        Func<CancellationToken, Task<TResource>> resourceFactoryAsync,
+        Func<TResource, IObservable<TSource>> observableFactory)
+        where TResource : IDisposable
+    {
         return Observable.Create<TSource>(observer =>
         {
             var subscription = new ResourceSubscription<TSource, TResource>(observer);
@@ -83,6 +101,9 @@ public static class ObservableFactory
         private readonly object gate = new();
         private readonly SingleAssignmentDisposable content = new();
         private readonly TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // Not disposed: without a timer or a linked token, a source of tokens holds nothing to release.
+        private readonly CancellationTokenSource unsubscription = new();
         private Maybe<TResource> resource;
         private bool starting = true;
         private bool disposed;
@@ -94,13 +115,13 @@ public static class ObservableFactory
         }
 
         // async void: the subscription is the root of the factory's work, as a source of Rx that runs on a scheduler.
-        public async void Run(Func<Task<TResource>> resourceFactoryAsync, Func<TResource, IObservable<TSource>> observableFactory)
+        public async void Run(Func<CancellationToken, Task<TResource>> resourceFactoryAsync, Func<TResource, IObservable<TSource>> observableFactory)
         {
             IObservable<TSource> source;
 
             try
             {
-                var created = await resourceFactoryAsync().ConfigureAwait(false);
+                var created = await resourceFactoryAsync(unsubscription.Token).ConfigureAwait(false);
                 bool unsubscribed;
 
                 lock (gate)
@@ -159,6 +180,9 @@ public static class ObservableFactory
                 release = !ended && !starting;
                 ended |= release;
             }
+
+            // Stops a factory that is still running; a resource it produces anyway is released when it arrives.
+            unsubscription.Cancel();
 
             if (release)
             {

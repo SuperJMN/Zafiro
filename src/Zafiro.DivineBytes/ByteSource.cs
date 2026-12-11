@@ -252,10 +252,11 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// Meets the contract of <see cref="IByteSource"/> when <paramref name="streamFactory"/> produces a new
     /// stream, at the start of the content, on every call: each subscription calls it once, reads that stream to
     /// its end and disposes it before it signals the completion or the error, or once the read that is pending
-    /// returns when the subscription is disposed. Creating the source does not call the factory, and a factory
-    /// that fails makes that subscription fail. This is the factory for
-    /// content that has to be requested, such as a download: the request is made when the source is read.
-    /// Known gap: a stream the factory produces after the subscription was disposed is not disposed yet.
+    /// returns when the subscription is disposed. A stream the factory produces after the subscription was disposed
+    /// is disposed once it arrives, without being read, and a factory that fails after it has no one to tell: its
+    /// error is dropped. Creating the source does not call the factory, and a factory that fails makes that
+    /// subscription fail. This is the factory for content that has to be requested, such as a download: the
+    /// request is made when the source is read.
     /// </remarks>
     /// <param name="streamFactory">A factory method that returns a Task of a new Stream to read from. The source owns the stream it produces.</param>
     /// <param name="bufferSize">Size of each emitted chunk.</param>
@@ -288,7 +289,11 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
         Maybe<long> length,
         int bufferSize = DefaultBufferSize)
     {
-        return new ByteSource(Observable.FromAsync(streamFactory).SelectMany(stream => stream.ToObservable(bufferSize)), length);
+        return new ByteSource(
+            ObservableFactory.UsingAsync(
+                async cancellationToken => new UnreadStream(await streamFactory(cancellationToken).ConfigureAwait(false)),
+                unread => unread.HandOver().ToObservable(bufferSize)),
+            length);
     }
 
     /// <summary>
@@ -412,6 +417,19 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
         }
 
         return Math.Max(0, stream.Length - stream.Position);
+    }
+
+    /// <summary>
+    /// The stream of one subscription of <c>FromAsyncStreamFactory</c> until it is handed over to its reading, which
+    /// disposes it from then on: disposing it disposes only a stream that was never handed over.
+    /// </summary>
+    private sealed class UnreadStream(Stream stream) : IDisposable
+    {
+        private Stream? unread = stream;
+
+        public Stream HandOver() => Interlocked.Exchange(ref unread, null) ?? throw new InvalidOperationException("The stream was already handed over or disposed.");
+
+        public void Dispose() => Interlocked.Exchange(ref unread, null)?.Dispose();
     }
 
     /// <summary>The resource of one subscription of <c>FromDisposableAsync</c> with the source built from it: disposing it disposes the resource.</summary>

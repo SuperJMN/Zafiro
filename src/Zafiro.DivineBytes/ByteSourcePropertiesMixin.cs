@@ -35,25 +35,43 @@ public static class ByteSourcePropertiesMixin
         return data.Sum(bytes => (long)bytes.Length);
     }
 
+    /// <summary>
+    /// Emits the CRC-32 of the bytes produced by the observable.
+    /// </summary>
+    /// <remarks>
+    /// The returned observable is cold: each subscription hashes from a fresh state.
+    /// </remarks>
     public static IObservable<uint> Crc32(this IObservable<byte[]> data)
     {
-        return data.Aggregate(
+        return Observable.Defer(() => data.Aggregate(
                 new Crc32(),
                 (crc, chunk) =>
                 {
                     crc.Append(chunk);
                     return crc;
                 })
-            .Select(crc => crc.GetCurrentHashAsUInt32());
+            .Select(crc => crc.GetCurrentHashAsUInt32()));
     }
 
+    /// <summary>
+    /// Emits the SHA-256 of the bytes produced by the observable.
+    /// </summary>
+    /// <remarks>
+    /// The returned observable is cold: each subscription hashes from a fresh state, which is released when
+    /// the subscription completes, fails or is disposed.
+    /// </remarks>
     public static IObservable<byte[]> Sha256(this IObservable<byte[]> data)
     {
-        return data.Aggregate(
-                new Sha256Accumulator(),
-                (acc, chunk) => acc.Append(chunk)
-            )
-            .Select(acc => acc.GetHash());
+        return Observable.Using(
+            () => IncrementalHash.CreateHash(HashAlgorithmName.SHA256),
+            hash => data.Aggregate(
+                    hash,
+                    (h, chunk) =>
+                    {
+                        h.AppendData(chunk);
+                        return h;
+                    })
+                .Select(h => h.GetHashAndReset()));
     }
 
     public static IObservable<uint> Crc32(this IByteSource byteSource)
@@ -86,6 +104,7 @@ public static class ByteSourcePropertiesMixin
         return byteSource.Bytes.Sha256();
     }
 
+    [Obsolete("Use Sha256(), which hashes each subscription from a fresh state and releases it.")]
     public class Sha256Accumulator
     {
         private readonly SHA256 sha256;
@@ -100,7 +119,7 @@ public static class ByteSourcePropertiesMixin
         public Sha256Accumulator Append(byte[] chunk)
         {
             if (finished)
-                throw new InvalidOperationException("No se pueden agregar datos una vez finalizado el hash.");
+                throw new InvalidOperationException("Data cannot be appended once the hash is finished.");
 
             sha256.TransformBlock(chunk, 0, chunk.Length, chunk, 0);
             return this;
@@ -110,7 +129,7 @@ public static class ByteSourcePropertiesMixin
         {
             if (!finished)
             {
-                // Finalizamos el procesamiento (es como decirle al SHA256: "¡Se acabó la función!")
+                // Finish the computation: no more data can be appended after this.
                 sha256.TransformFinalBlock([], 0, 0);
                 finished = true;
             }

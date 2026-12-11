@@ -5,6 +5,16 @@ namespace Zafiro.UserStorage.Tests;
 public class InMemoryUserStorageTests
 {
     [Fact]
+    public async Task A_key_under_the_staging_directory_of_local_storage_fails_here_too()
+    {
+        var storage = new InMemoryUserStorage();
+
+        var saved = await storage.Save(".userstorage-staging/document", ByteSource.FromString("content"));
+
+        Assert.True(saved.IsFailure);
+    }
+
+    [Fact]
     public async Task Save_load_exists_delete_roundtrips_by_logical_key()
     {
         var storage = new InMemoryUserStorage();

@@ -4,6 +4,12 @@ namespace Zafiro.UserStorage;
 
 internal static class UserStoragePath
 {
+    /// <summary>
+    /// The first key segment no store accepts: <see cref="LocalUserStorage"/> stages its writes in the directory of
+    /// that name in its root, and keys stay valid in every store.
+    /// </summary>
+    public const string ReservedSegment = ".userstorage-staging";
+
     private static readonly char[] InvalidChars = ['\\', ':', '*', '?', '"', '<', '>', '|'];
 
     public static Result ValidateFileKey(Path key)
@@ -37,6 +43,11 @@ internal static class UserStoragePath
             return allowEmpty
                 ? Result.Success()
                 : Result.Failure("Storage key cannot be empty.");
+        }
+
+        if (fragments[0] == ReservedSegment)
+        {
+            return Result.Failure($"Storage key '{path}' is under '{ReservedSegment}', which is reserved for the storage's writes in flight.");
         }
 
         return fragments.Select(ValidateFragment).Combine();

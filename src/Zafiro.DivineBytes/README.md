@@ -1,247 +1,133 @@
-# ByteSource Usage Guide
+# Zafiro.DivineBytes
 
-## Overview
+Lazy, composable byte sources for .NET. An `IByteSource` is an
+`IObservable<byte[]>` of chunks plus an optional known length: nothing is read
+until someone subscribes, reads or writes it, and the high-level operations
+return `Result` instead of throwing.
 
-`ByteSource` provides a functional, composable API for working with byte streams. It's built on top of `IObservable<byte[]>` and integrates with `CSharpFunctionalExtensions.Result` for total error handling.
+```
+dotnet add package Zafiro.DivineBytes
+```
 
-## Core Principle
+Depends on `Zafiro` (CSharpFunctionalExtensions, System.Reactive) and
+`System.IO.Hashing`. It does not depend on ReactiveUI. Targets `net8.0`.
 
-**All high-level read operations return `Result<T>` instead of throwing exceptions.**
+## The model
 
-This means:
-- I/O errors (network failures, file read errors, etc.) are captured as `Result.Failure`
-- No `try/catch` needed in consuming code
-- Easy composition with functional operators like `Bind`, `Map`, `Successes`, `Failures`
+| Type | What it is |
+| --- | --- |
+| `IByteSource` | `IObservable<byte[]>` with `Bytes` (the chunks) and `Maybe<long> Length` (known size, if any). |
+| `ByteSource` | The default implementation and the factory methods (`FromString`, `FromBytes`, `FromStreamFactory`…). |
+| `INamedByteSource`, `Resource` | A byte source with a `Name`: a file, without a file system. |
+| `IContainer`, `INamedContainer`, `Container` | A tree of named byte sources: a directory, without a file system. |
+| `Path` | A `/`-separated, immutable path value (`Zafiro.DivineBytes.Path`, not `System.IO.Path`). |
 
----
-
-## Reading Data
-
-### Read entire source into memory
+## Create a source
 
 ```csharp
-// Load all bytes
-var bytesResult = await byteSource.ReadAll(cancellationToken);
-if (bytesResult.IsFailure)
+using CSharpFunctionalExtensions;
+using Zafiro.DivineBytes;
+
+IByteSource text  = ByteSource.FromString("Hello, world");          // UTF-8, length known
+IByteSource bytes = ByteSource.FromBytes(new byte[] { 1, 2, 3 });
+IByteSource file  = ByteSource.FromStreamFactory(() => File.OpenRead(path)); // opens the file on each read
+IByteSource both  = ByteSource.Concat(text, file);
+
+// From a URL, as a Result: the request itself can fail
+Result<IByteSource> download = await ByteSourceUriFactoryMethods.FromUri(new Uri(url), httpClient);
+```
+
+Prefer the factories that take a `Func<Stream>` or `Func<Task<Stream>>`
+(`FromStreamFactory`, `FromAsyncStreamFactory`): they open a fresh stream for
+each subscription. `FromStream(stream)` wraps a single stream and disposes it
+when the first read ends, so it can only be read once.
+
+## Read and write
+
+```csharp
+Result<byte[]> all   = await source.ReadAll();
+Result<string> body  = await source.ReadAllText();               // UTF-8 unless you pass an Encoding
+Result         saved = await source.WriteTo("/tmp/out/data.bin", cancellationToken: ct);
+Result         sent  = await source.WriteTo(outputStream, cancellationToken: ct);
+```
+
+`WriteTo` takes a timeout per chunk and a scheduler before the cancellation
+token, so pass the token by name.
+
+For large data, process chunks as they arrive without buffering everything:
+
+```csharp
+source.ToResultSequence()                // IObservable<Result<byte[]>>, never calls OnError
+    .Subscribe(chunk => chunk
+        .Tap(bytes => Process(bytes))
+        .TapError(error => logger.Error(error)));
+```
+
+## Hashes and size
+
+```csharp
+using System.Reactive.Linq;               // to await an observable
+
+uint   crc    = await source.Crc32();     // IObservable<uint>
+byte[] sha256 = await source.Sha256();    // IObservable<byte[]>
+long   size   = await source.GetSize();   // uses Length when it is known
+```
+
+Each subscription computes its hash from a fresh state, so the same observable
+can be awaited twice.
+
+## Containers: directory trees in memory
+
+```csharp
+var root = new Container("site",
+    new Resource("index.html", ByteSource.FromString("<h1>Hi</h1>")),
+    new Container("css", new Resource("site.css", ByteSource.FromString("body{}"))));
+
+foreach (var resource in root.ResourcesWithPathsRecursive())
+    Console.WriteLine(resource.FullPath());          // index.html, css/site.css
+
+Result written = await root.WriteTo("/tmp/site");    // writes the whole tree to disk
+
+// Or build a tree from "a/b/c.txt"-style keys
+Result<Container> tree = new Dictionary<string, IByteSource>
 {
-    // Handle error without exceptions
-    logger.Error(bytesResult.Error);
-    return;
-}
-var data = bytesResult.Value;
-
-// Load as text (UTF-8 by default)
-var textResult = await byteSource.ReadAllText(cancellationToken);
-textResult
-    .Tap(text => Console.WriteLine(text))
-    .TapError(error => notificationService.Notify(error));
-
-// With custom encoding
-var textResult = await byteSource.ReadAllText(Encoding.ASCII, cancellationToken);
+    ["docs/readme.txt"] = ByteSource.FromString("read me"),
+}.ToDirectoryTree();
 ```
 
-### Streaming with functional error handling
+`Zafiro.DivineBytes.System.IO.DirectoryContainer` exposes a real directory
+(through System.IO.Abstractions) as an `INamedContainer`, read lazily.
 
-When you need to process chunks as they arrive without loading everything into memory:
+## Paths
 
 ```csharp
-// Process successes, log failures
-byteSource.ToResultSequence()
-    .Successes()
-    .Subscribe(chunk => ProcessChunk(chunk));
-
-byteSource.ToResultSequence()
-    .Failures()
-    .Subscribe(error => logger.Error(error));
-
-// Or both in one subscription
-byteSource.ToResultSequence()
-    .Subscribe(result =>
-    {
-        if (result.IsSuccess)
-            ProcessChunk(result.Value);
-        else
-            HandleError(result.Error);
-    });
+Path path = "settings/ui/theme.json";       // implicit from string
+Maybe<Path> parent = path.Parent();          // settings/ui
+string name = path.Name();                   // theme.json
+Result<Path> checkedPath = Path.Create(userInput);
 ```
 
-**Key difference from raw `IObservable<byte[]>`:**
-- `ToResultSequence()` **never** calls `OnError` on the subscriber
-- Errors are surfaced as `Result.Failure<byte[]>` items in the stream
-- The sequence completes normally even if an error occurred
+`Path` clashes with `System.IO.Path`; most consumers add
+`global using Path = Zafiro.DivineBytes.Path;`.
 
----
+## What to expect
 
-## Writing Data
-
-All write operations already return `Result`:
-
-```csharp
-// Write to stream (final result)
-var result = await byteSource.WriteTo(outputStream, cancellationToken);
-
-// Write to file path
-var result = await byteSource.WriteTo("/path/to/file.bin", cancellationToken);
-
-// Chunked write with per-chunk progress
-byteSource.WriteToChunked(outputStream, cancellationToken)
-    .Successes()
-    .Subscribe(_ => progressReporter.Increment());
-
-byteSource.WriteToChunked(outputStream, cancellationToken)
-    .Failures()
-    .Subscribe(error => logger.Error(error));
-```
-
-### Safe vs. zero-copy writes
-
-```csharp
-// Default: zero-copy (fast, but requires producer to not reuse buffers)
-await byteSource.WriteTo(stream);
-
-// Safe: defensive copy per chunk (use if producer reuses buffers)
-await byteSource.WriteToSafe(stream);
-```
-
----
-
-## Creating ByteSources
-
-### From memory
-
-```csharp
-var source = ByteSource.FromBytes(byteArray, bufferSize: 1024 * 1024);
-var source = ByteSource.FromString("Hello, World!", Encoding.UTF8);
-```
-
-### From streams
-
-```csharp
-// From existing stream
-var source = ByteSource.FromStream(stream, leaveOpen: false);
-
-// From stream factory (recommended for resource management)
-var source = ByteSource.FromStreamFactory(() => File.OpenRead(path));
-
-// From async stream factory
-var source = ByteSource.FromAsyncStreamFactory(async () =>
-{
-    var response = await httpClient.GetAsync(url);
-    return await response.Content.ReadAsStreamAsync();
-});
-```
-
-### From URIs
-
-```csharp
-// With provided HttpClient (recommended)
-var result = await ByteSourceUriFactoryMethods.FromUri(uri, httpClient, ct);
-if (result.IsSuccess)
-{
-    var source = result.Value;
-    // ...
-}
-
-// Or as extension
-var result = await uri.ToByteSource(httpClient, ct);
-```
-
----
-
-## Functional Composition Examples
-
-### Download and save with full error handling
-
-```csharp
-var result = await ByteSourceUriFactoryMethods.FromUri(url, httpClient, ct)
-    .Bind(source => source.WriteTo(outputPath, ct));
-
-result
-    .Tap(() => logger.Information("Download complete"))
-    .TapError(error => notificationService.ShowError(error));
-```
-
-### Process multiple files
-
-```csharp
-var results = await filePaths
-    .Select(path => ByteSource.FromStreamFactory(() => File.OpenRead(path)))
-    .Select(source => source.ReadAllText())
-    .CombineSequentially();
-
-// All successes or first failure
-var combined = results.Combine();
-```
-
-### Stream processing with progress
-
-```csharp
-var progress = new Progress<int>();
-var chunks = 0;
-
-await byteSource.ToResultSequence()
-    .Successes()
-    .Do(chunk =>
-    {
-        chunks++;
-        progress.Report(chunks);
-    })
-    .Select(chunk => ProcessChunk(chunk))
-    .ToTask(ct);
-```
-
----
-
-## Migration Guide
-
-### Old pattern (exceptions)
-
-```csharp
-try
-{
-    var data = await byteSource.Bytes
-        .SelectMany(chunk => chunk)
-        .ToArray()
-        .ToTask();
-    // Process data
-}
-catch (Exception ex)
-{
-    // Handle error
-}
-```
-
-### New pattern (Result)
-
-```csharp
-var result = await byteSource.ReadAll();
-result
-    .Tap(data => /* Process data */)
-    .TapError(error => /* Handle error */);
-```
-
----
-
-## Advanced: Low-Level Observable Access
-
-If you need direct access to the underlying observable (for custom Rx pipelines), you can still use:
-
-```csharp
-byteSource.Bytes.Subscribe(onNext, onError, onCompleted);
-```
-
-**But be aware:**
-- Errors will come through `onError` callback
-- You're responsible for handling exceptions
-- For most use cases, prefer `ReadAll`, `ReadAllText`, or `ToResultSequence`
-
----
-
-## Best Practices
-
-1. **Use `ReadAll` / `ReadAllText` for simple "load everything" scenarios**
-2. **Use `ToResultSequence` for streaming with error handling**
-3. **Use `WriteTo*` methods instead of manual stream writing**
-4. **Compose with `Result` combinators (`Bind`, `Map`, `Tap`) for clean pipelines**
-5. **Handle errors functionally with `Successes` / `Failures` operators**
-6. **Only use raw `.Bytes` subscription for advanced Rx scenarios**
+- **Lazy and cold.** Factories defer all work to subscription. Except for
+  `FromStream`, every source can be read many times, and each read starts from
+  the beginning.
+- **Errors as values.** `ReadAll`, `ReadAllText`, `WriteTo*` and
+  `ToResultSequence` turn I/O errors into `Result` failures (the failure keeps
+  the exception's message, not its type). Subscribing to `Bytes` directly, or
+  using `ToStream`, still delivers errors through `OnError`. Factories throw
+  `ArgumentException`s for invalid arguments, such as a null stream.
+- **Memory.** `ReadAll` and `ReadAllText` buffer the whole content. Chunks are
+  1 MiB by default.
+- **Blocking helpers.** `Array()` and `ToStreamSeekable()` block the calling
+  thread; avoid them on a UI thread or inside Rx pipelines.
+- **Zero-copy writes.** `WriteTo` writes chunks as they are; `WriteToSafe`
+  copies each one first. You only need the safe variant for a producer of your
+  own that reuses its buffers: every source this package creates emits fresh
+  arrays.
+- **Unix metadata** (`Zafiro.DivineBytes.Unix`: `ToUnixDirectory`,
+  `UnixPermissions`) adds owners and permissions to a container tree. It is
+  young and has no consumers outside the package yet.

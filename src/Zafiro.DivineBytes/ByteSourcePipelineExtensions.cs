@@ -71,7 +71,11 @@ public static class ByteSourcePipelineExtensions
     /// <typeparam name="T">The type of the value of the sink.</typeparam>
     /// <param name="source">The source to read.</param>
     /// <param name="sink">What consumes the bytes as they pass.</param>
-    /// <param name="result">The value of the sink for the first read that ends. It is never a faulted task.</param>
+    /// <param name="result">
+    /// The value of the sink for the first read that ends. It is never a faulted task, and it does not complete
+    /// while no read has started: a source that is never read, or an enumerator disposed before its first
+    /// <c>MoveNextAsync</c>, leaves it pending.
+    /// </param>
     public static IByteSource Tee<T>(this IByteSource source, Sink<T> sink, out Task<Result<T>> result)
     {
         ArgumentNullException.ThrowIfNull(source);

@@ -679,7 +679,7 @@ Per chunk, on the default 64 KiB chunks:
 | Source over memory | none: slices | none |
 | Source over a writer (`FromWriter`) | one array per `Write`, of the size written | one hand-over per `Write`, after which the reader resumes on the thread pool. A writer that writes field by field yields chunks of a few bytes; `Rechunk` merges them |
 | Operator that passes chunks on (`Take`, `Skip`, `Progress`, the pass-through values, `Finally`, `Timeout`, `Throttle`, `WithLength`, `Retry`) | none | one `MoveNextAsync` returning a `ValueTask<bool>`: a call and a step of the state machine when upstream completes synchronously |
-| Operator that builds chunks (`Compressed`, `Rechunk`, `Encode`) | one array per chunk it yields; its scratch buffer is rented once per read | none of its own |
+| Operator that builds chunks (`Compressed`, `Rechunk`, `Encode`) | one array per chunk it yields; its scratch buffer is rented, or for `Encode` allocated, once per read | none of its own |
 | Terminal (`WriteTo`, `Run`) | none | one `WriteAsync` |
 | `ReadAll` | the result, once, sized from `Length` when known | none |
 

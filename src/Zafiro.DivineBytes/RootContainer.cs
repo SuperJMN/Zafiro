@@ -1,8 +1,7 @@
 namespace Zafiro.DivineBytes;
 
 /// <summary>
-/// Root container - represents the root of a file system or structure
-/// No name required since it's the root
+/// The root of a tree, which has no name. A named container is a <see cref="Container"/>.
 /// </summary>
 public class RootContainer : IContainer
 {

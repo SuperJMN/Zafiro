@@ -12,7 +12,7 @@ public class UnixDirectory : INamedContainer, IPermissioned, IOwned
     public IEnumerable<INamedContainer> Subcontainers => Subdirectories;
     public IEnumerable<INamedByteSource> Resources => Files;
 
-    // Keep Children for backward compatibility if needed
+    [Obsolete("Use Subdirectories and Files, or Subcontainers and Resources.")]
     public IEnumerable<INamed> Children
         => Subdirectories.Cast<INamed>().Concat(Files);
 

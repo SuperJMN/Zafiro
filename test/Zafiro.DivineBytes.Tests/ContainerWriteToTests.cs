@@ -95,7 +95,7 @@ public class ContainerWriteToTests : IDisposable
         Directory.Delete(workspace, true);
     }
 
-    private static NamedByteSource File(string name) => new(name, ByteSource.FromString(global::System.IO.Path.GetFileName(name)));
+    private static Resource File(string name) => new(name, ByteSource.FromString(global::System.IO.Path.GetFileName(name)));
 
     private string[] FilesInWorkspace() => FilesUnder(workspace);
 

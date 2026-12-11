@@ -15,6 +15,7 @@ public class DirectoryTreeTests
         { ["../evil"], "'../evil'" },
         { ["a/./b"], "'a/./b'" },
         { ["a/.."], "'a/..'" },
+        { ["a/ /b"], "'a/ /b'" },
     };
 
     [Theory]
@@ -75,11 +76,10 @@ public class DirectoryTreeTests
             ["src//main.cs"] = ByteSource.FromString("main"),
         };
 
-        var tree = files.ToDirectoryTree("site");
+        var tree = files.ToDirectoryTree();
 
         Assert.True(tree.IsSuccess, tree.IsFailure ? tree.Error : "");
-        var root = tree.Value;
-        Assert.Equal("site", root.Name);
+        RootContainer root = tree.Value;
         Assert.Equal(["readme.txt"], root.Resources.Select(r => r.Name));
         Assert.Equal(["docs", "src"], root.Subcontainers.Select(c => c.Name));
         var docs = root.Subcontainers.Single(c => c.Name == "docs");
@@ -91,6 +91,50 @@ public class DirectoryTreeTests
         Assert.Equal(
             new[] { ("docs/api/index.html", "api"), ("docs/guide.txt", "guide"), ("readme.txt", "read me"), ("src/main.cs", "main") },
             await Contents(root));
+    }
+
+#pragma warning disable CS0618 // The obsolete overload keeps working until it is removed
+    [Fact]
+    public async Task The_obsolete_root_name_builds_the_tree_as_a_container_of_that_name()
+    {
+        var files = new[] { Pair("readme.txt", "read me"), Pair("docs/guide.txt", "guide") };
+
+        var tree = files.ToDirectoryTree("site");
+
+        Assert.True(tree.IsSuccess, tree.IsFailure ? tree.Error : "");
+        Container site = tree.Value;
+        Assert.Equal("site", site.Name);
+        Assert.Equal(new[] { ("docs/guide.txt", "guide"), ("readme.txt", "read me") }, await Contents(site));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void The_obsolete_root_name_fails_when_blank(string rootName)
+    {
+        var tree = new[] { Pair("readme.txt", "read me") }.ToDirectoryTree(rootName);
+
+        Assert.True(tree.IsFailure);
+        Assert.Contains("root name", tree.Error);
+    }
+
+    [Fact]
+    public void The_obsolete_root_name_keeps_the_failure_of_an_invalid_key()
+    {
+        var tree = new[] { Pair("a/../b", "lost") }.ToDirectoryTree("site");
+
+        Assert.True(tree.IsFailure);
+        Assert.Contains("'a/../b'", tree.Error);
+    }
+#pragma warning restore CS0618
+
+    [Fact]
+    public void A_file_may_have_a_blank_name()
+    {
+        var tree = new[] { Pair("a/ ", "blank") }.ToDirectoryTree();
+
+        Assert.True(tree.IsSuccess, tree.IsFailure ? tree.Error : "");
+        Assert.Equal([" "], tree.Value.Subcontainers.Single().Resources.Select(r => r.Name));
     }
 
     [Fact]

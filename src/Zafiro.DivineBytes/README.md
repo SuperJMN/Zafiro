@@ -61,6 +61,27 @@ IByteSource leased   = ByteSource.Using(                                // a res
 `ByteSource.FromChunks` builds a source from such a sequence, for whoever writes
 an operator.
 
+Over `Chunks`, a transformation and a consumer are values too. A `Pipe` turns a
+source into another, a `Sink<T>` consumes one read into a `T`, and
+`source.Run(sink)` is what reads: it returns a `Result` once the source is
+released, also when the read fails or is cancelled.
+
+```csharp
+static readonly Pipe GZip = Pipe.Encode(destination => new GZipStream(destination, CompressionLevel.Optimal));
+static readonly Sink<long> Count = Sink.Fold(() => 0L, (count, bytes) => count + bytes.Length);
+
+IByteSource compressed = source.Through(GZip);                          // a source: nothing is read yet
+Result<long> size = await compressed.Run(Count, ct);                    // one read
+Result<(long, long)> sizes = await source.Run(Count.Zip(GZip.Into(Count)), ct);   // one read feeds both sinks
+IByteSource counted = source.Tee(Count, out Task<Result<long>> passed); // the bytes go on, and the sink sees them
+```
+
+A pipe and a sink hold no state of a read, so one instance serves any number of
+sources and reads. `Pipe.Create` and `Sink.FromReader` wrap a function of your
+own. The task of `Tee` belongs to the first read that ends: it has the value of
+the sink when that read reached the end, and a failure when it failed or
+stopped early.
+
 Prefer the factories that take a `Func<Stream>` or `Func<Task<Stream>>`
 (`FromStreamFactory`, `FromAsyncStreamFactory`): they open a fresh stream for
 each subscription. `FromStream(stream)` is obsolete: it wraps a single stream

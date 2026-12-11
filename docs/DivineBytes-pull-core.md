@@ -193,7 +193,10 @@ Details that the issues build on:
   `Tee`). The task belongs to the first read that ends: a complete read
   gives it the value, a failed or abandoned read completes it as a failure.
   Later reads do not change it. For a value per read, use a sink (`Run`,
-  `Broadcast`).
+  `Broadcast`). Every read feeds the sink, from a fresh state. A sink that
+  fails fails the read with its error, as ZIO `tapSink` does, so a caller
+  that discards the task still sees the failure; a sink that ends early with
+  a value stops being offered chunks and the read goes on.
 - **`Progress`** calls `OnNext` with the running total after each chunk and
   never `OnCompleted` or `OnError`: an observer can serve many reads. The
   observable of `Progress(out ...)` is hot, shared by the reads of that
@@ -280,8 +283,10 @@ Stream ToStream();
   chunks one at a time, each awaited, and ends with a `Result<T>` or is
   abandoned. `Fold` and the named sinks implement it directly.
   `FromReader` and `pipe.Into(sink)` consume a source, so `Run` hands them
-  the source itself, and `Zip` feeds them through a hand-over that holds one
-  chunk: the offer completes when the reader has taken it.
+  the source itself, and `Zip` and `Tee` feed them through a hand-over that
+  holds one chunk: the offer completes when the reader has asked for it. What
+  such a sink is handed there is a source with no length that can be read
+  once.
 - **`Broadcast` and `Zip`** read the source once and offer each chunk to
   every sink in turn, waiting for each. The bound: at most one chunk has
   been read from the source and not yet taken by every sink. The slowest
@@ -712,9 +717,9 @@ enumerator for memory-backed sources.
 | Part | Issue |
 |---|---|
 | `Chunks` on `IByteSource`, the two adapters, the base class, `InternalsVisibleTo`, the factories of section 3 except `Concat`, `FromObservable` and `FromLines`, `WithLength`. The HTTP source is among them, as the internal `Zafiro.DivineBytes.Pull.ByteSource.FromUri(Uri, HttpClient)` | #178 |
-| `Pipe`, `Sink<T>`, `Sink.Fold`, `Zip`, `FromReader`, `Through`, `Into`, `Run`, `Tee` | #196 |
+| `Pipe` (`Then`, `Identity`, `Create`, `Encode`), `Sink<T>`, `Sink.Fold`, `Zip`, `FromReader`, `Through`, `Into`, `Run`, `Tee` | #196 |
 | `Concat`, `Append`, `Take`, `Skip`, `Rechunk`, `Finally`, `Timeout`, `Retry` and their pipes | #179 |
-| `Compressed`, `Sha256`, `Crc32`, `Count`, `Progress`, the compression pipes, `Pipe.Encode`, `Sink.Sha256`, `Sink.Crc32`, `Sink.Count` | #180 |
+| `Compressed`, `Sha256`, `Crc32`, `Count`, `Progress`, the compression pipes, `Sink.Sha256`, `Sink.Crc32`, `Sink.Count` | #180 |
 | `WriteTo`, `ReadAll`, `ReadAllText`, `ToStream`, `Sink.To`, `Sink.ToFile`, `Sink.ToArray` | #181 |
 | `ToObservable`, `ByteSource.FromObservable` (public over the adapter of #178) | #182 |
 | `Throttle`, `Broadcast` | #197 |

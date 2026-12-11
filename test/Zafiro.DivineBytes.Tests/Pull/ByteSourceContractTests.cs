@@ -7,7 +7,7 @@ namespace Zafiro.DivineBytes.Pull.Tests;
 
 /// <summary>
 /// The contract of <see cref="IByteSource"/> on the pull carrier, <see cref="IByteSource.Chunks"/>, checked for
-/// each pull factory. A later factory or operator adds a case to <see cref="AllFactories"/>.
+/// each pull factory and operator. A later factory or operator adds a case to <see cref="AllFactories"/>.
 /// </summary>
 public class ByteSourceContractTests
 {
@@ -49,6 +49,13 @@ public class ByteSourceContractTests
         new("FromChunks", 1, false, probe => ByteSource.FromChunks(probe.ReadChunks), OpensInATask: true),
         new("FromChunks with a length", 1, true, probe => ByteSource.FromChunks(probe.ReadChunks, probe.Content.LongLength), OpensInATask: true),
         new("WithLength", 1, true, probe => StreamSource(probe).WithLength(probe.Content.LongLength)),
+        new("Through the identity", 1, false, probe => StreamSource(probe).Through(Pipe.Identity)),
+        new("Through an encoder", 1, false, probe => StreamSource(probe).Through(Pipe.Encode(destination => destination))),
+        new("Through a pipe then another", 1, false, probe => StreamSource(probe).Through(Pipe.Encode(destination => destination).Then(Pipe.Identity))),
+        new("Tee into a sink of chunks", 1, false, probe => StreamSource(probe).Tee(Pipelines.Collect, out _)),
+        new("Tee into a sink that reads", 1, false, probe => StreamSource(probe).Tee(Pipelines.Reader, out _)),
+        new("Tee into a pipe into a sink", 1, false, probe => StreamSource(probe).Tee(Pipelines.Upper.Into(Pipelines.Collect), out _)),
+        new("Tee with a length", 1, true, probe => ByteSource.FromStreamFactory(probe.OpenStream, probe.Content.LongLength, Probe.ChunkSize).Tee(Pipelines.Collect, out _)),
     ];
 
     private static FailingSource[] AllSourcesThatFail =>
@@ -78,6 +85,10 @@ public class ByteSourceContractTests
             await destination.WriteAsync(new byte[] { 1 }, cancellationToken);
             throw new IOException(Probe.Failure);
         })),
+        new("Through an encoder that cannot be created", 0, probe => StreamSource(probe).Through(Pipe.Encode(_ => throw new IOException(Probe.Failure)))),
+        new("Through an encoder that fails", 1, probe => StreamSource(probe).Through(Pipe.Encode(_ => new FailingEncoder()))),
+        new("Tee into a sink that fails", 1, probe => StreamSource(probe).Tee(Sink.Fold<int>(() => 0, (_, _) => throw new IOException(Probe.Failure)), out _)),
+        new("Tee into a sink that reads and fails", 1, probe => StreamSource(probe).Tee(Sink.FromReader<int>((_, _) => Task.FromResult(Result.Failure<int>(Probe.Failure))), out _)),
     ];
 
     [Theory]
@@ -341,6 +352,15 @@ public class ByteSourceContractTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(await probe.OpenPacketsAsync()) };
+        }
+    }
+
+    /// <summary>An encoder whose every write fails with <see cref="Probe.Failure"/>.</summary>
+    private sealed class FailingEncoder : MemoryStream
+    {
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            return ValueTask.FromException(new IOException(Probe.Failure));
         }
     }
 

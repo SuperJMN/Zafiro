@@ -1,0 +1,17 @@
+{
+  "project": "Zafiro",
+  "slug": "zafiro",
+  "gate": "dotnet build Zafiro.sln -c Release --nologo && dotnet test Zafiro.sln -c Release --nologo --no-build",
+  "branch": "master",
+  "gate_env": {
+    "MSBUILDDISABLENODEREUSE": "1"
+  },
+  "production": {
+    "paths": [
+      "src"
+    ],
+    "extensions": [
+      ".cs"
+    ]
+  }
+}

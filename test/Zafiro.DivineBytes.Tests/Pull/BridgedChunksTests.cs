@@ -31,6 +31,31 @@ public class BridgedChunksTests
         Assert.NotEmpty(name);
     }
 
+    [Theory]
+    [MemberData(nameof(SourcesOfTheRxCore))]
+    public async Task A_pipe_a_sink_and_a_tee_serve_a_source_of_the_rx_core(string name, IByteSource source)
+    {
+        var teed = source.Through(Pipelines.Upper).Tee(Pipelines.Collect, out var seen);
+
+        var run = await teed.Run(Pipelines.Reader.Zip(Pipelines.Collect));
+
+        var upper = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(Content).ToUpperInvariant());
+        Assert.Equal(upper, run.Value.Item1);
+        Assert.Equal(upper, run.Value.Item2);
+        Assert.Equal(upper, (await seen).Value);
+        Assert.NotEmpty(name);
+    }
+
+    [Fact]
+    public async Task Run_returns_what_a_source_of_the_rx_core_fails_with()
+    {
+        var source = RxByteSource.FromByteObservable(Observable.Throw<byte[]>(new IOException("the disk failed")));
+
+        var result = await source.Run(Pipelines.Collect);
+
+        Assert.Equal("the disk failed", result.Error);
+    }
+
     [Fact]
     public async Task A_read_throws_what_the_source_fails_with()
     {

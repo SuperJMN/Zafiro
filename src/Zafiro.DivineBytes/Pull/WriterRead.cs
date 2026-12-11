@@ -1,4 +1,3 @@
-using System.Threading.Channels;
 using CSharpFunctionalExtensions;
 
 namespace Zafiro.DivineBytes.Pull;
@@ -8,15 +7,14 @@ namespace Zafiro.DivineBytes.Pull;
 /// <see cref="Destination"/>, and the reader, which asks for one chunk at a time with <see cref="Next"/>.
 /// </summary>
 /// <remarks>
-/// A write waits for a permit and the reader gives one each time it asks, so the queue never holds more than the
-/// chunk the reader is waiting for. A synchronous write blocks its thread while it waits, which is why the writer
-/// starts on a thread of its own.
+/// Each write is given to the reader through a <see cref="HandOver"/>, as a copy: the writer may reuse its buffer
+/// once the write returns, and the reader may keep the chunk. A synchronous write blocks its thread while it waits
+/// for the reader to ask, which is why the writer starts on a thread of its own.
 /// </remarks>
 /// <param name="stopped">Cancelled when the read ends: a write that waits, or one that comes later, fails with it.</param>
 internal sealed class WriterRead(CancellationToken stopped)
 {
-    private readonly SemaphoreSlim asked = new(0);
-    private readonly Channel<ReadOnlyMemory<byte>> written = Channel.CreateUnbounded<ReadOnlyMemory<byte>>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly HandOver written = new();
 
     /// <summary>The stream the writer writes to.</summary>
     public Stream Destination => new WriterStream(this);
@@ -38,20 +36,11 @@ internal sealed class WriterRead(CancellationToken stopped)
             failure = exception;
         }
 
-        written.Writer.TryComplete(failure);
+        written.End(failure);
     }
 
     /// <summary>Asks the writer for the next chunk: null when the writer ended, and its failure when it failed.</summary>
-    public async ValueTask<ReadOnlyMemory<byte>?> Next(CancellationToken cancellationToken)
-    {
-        asked.Release();
-        if (await written.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false) && written.Reader.TryRead(out var chunk))
-        {
-            return chunk;
-        }
-
-        return null;
-    }
+    public ValueTask<ReadOnlyMemory<byte>?> Next(CancellationToken cancellationToken) => written.Next(cancellationToken);
 
     private void Write(ReadOnlySpan<byte> bytes)
     {
@@ -60,8 +49,7 @@ internal sealed class WriterRead(CancellationToken stopped)
             return;
         }
 
-        asked.Wait(stopped);
-        HandOver(bytes);
+        written.Give(bytes.ToArray(), stopped);
     }
 
     private async ValueTask WriteAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken)
@@ -75,19 +63,14 @@ internal sealed class WriterRead(CancellationToken stopped)
         // behind that would take the permit of a later write.
         if (cancellationToken == stopped || !cancellationToken.CanBeCanceled)
         {
-            await asked.WaitAsync(stopped).ConfigureAwait(false);
+            await written.GiveAsync(bytes.ToArray(), stopped).ConfigureAwait(false);
         }
         else
         {
             using var either = CancellationTokenSource.CreateLinkedTokenSource(stopped, cancellationToken);
-            await asked.WaitAsync(either.Token).ConfigureAwait(false);
+            await written.GiveAsync(bytes.ToArray(), either.Token).ConfigureAwait(false);
         }
-
-        HandOver(bytes.Span);
     }
-
-    // The writer may reuse its buffer once the write returns, and the reader may keep the chunk: it gets a copy.
-    private void HandOver(ReadOnlySpan<byte> bytes) => written.Writer.TryWrite(bytes.ToArray());
 
     private sealed class WriterStream(WriterRead read) : Stream
     {

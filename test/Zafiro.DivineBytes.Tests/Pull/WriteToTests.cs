@@ -98,7 +98,7 @@ public class WriteToTests
     }
 
     [Fact]
-    public async Task A_token_cancelled_before_the_call_writes_nothing_and_opens_nothing()
+    public async Task A_token_cancelled_before_the_call_writes_nothing_and_releases_what_it_opened()
     {
         var probe = new Probe(Text);
         using var destination = new MemoryStream();

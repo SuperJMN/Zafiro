@@ -11,9 +11,11 @@ internal static partial class ByteSourceExtensions
     /// </summary>
     /// <remarks>
     /// The stream cannot seek and has no length. <c>ReadAsync</c> does not block; the synchronous <c>Read</c>
-    /// blocks the caller until the source gives the next chunk, without needing the caller's thread, so it can be
-    /// called from a thread with a synchronization context or from inside the stream factory of another source.
-    /// The token of a <c>ReadAsync</c> cancels the read of the source: the stream cannot be read after that.
+    /// blocks the caller until the source gives the next chunk, and starts the read with no synchronization
+    /// context, so the source's own awaits do not wait for the blocked thread: it can be called from a thread with
+    /// a synchronization context, such as a UI thread, or from inside the stream factory of another source; so can
+    /// <c>Dispose</c>. The token of a <c>ReadAsync</c> cancels the read of the source while it waits for a chunk,
+    /// and may do so just after the chunk arrives: the stream cannot be read after that.
     /// </remarks>
     /// <param name="source">The source to read.</param>
     public static Stream ToStream(this IByteSource source)
@@ -31,8 +33,8 @@ internal static partial class ByteSourceExtensions
 /// </summary>
 /// <remarks>
 /// <see cref="ReadAsync(Memory{byte}, CancellationToken)"/> does not block, and its token cancels the read of the
-/// source while it waits for a chunk; the synchronous <c>Read</c> blocks the caller until the source gives the next
-/// chunk.
+/// source while it waits for a chunk; the synchronous <c>Read</c> and <c>Dispose</c> block the caller, with the
+/// work they wait for started outside its synchronization context.
 /// </remarks>
 internal sealed class ChunkStream : Stream
 {
@@ -91,9 +93,7 @@ internal sealed class ChunkStream : Stream
             return 0;
         }
 
-        var filling = Fill(CancellationToken.None);
-        var filled = filling.IsCompletedSuccessfully ? filling.Result : filling.AsTask().GetAwaiter().GetResult();
-        return filled ? Copy(buffer) : 0;
+        return Block(() => Fill(CancellationToken.None)) ? Copy(buffer) : 0;
     }
 
     public override void Flush()
@@ -112,7 +112,11 @@ internal sealed class ChunkStream : Stream
     {
         if (disposing)
         {
-            Release().AsTask().GetAwaiter().GetResult();
+            Block(async () =>
+            {
+                await Release().ConfigureAwait(false);
+                return true;
+            });
         }
 
         base.Dispose(disposing);
@@ -160,6 +164,28 @@ internal sealed class ChunkStream : Stream
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Waits for <paramref name="start"/> on the caller's thread. It starts with no synchronization context, so
+    /// that an await inside the source, which runs on this thread until it first waits, resumes on the thread pool
+    /// instead of on the context of the thread that is blocked.
+    /// </summary>
+    private static TResult Block<TResult>(Func<ValueTask<TResult>> start)
+    {
+        var context = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null);
+        ValueTask<TResult> pending;
+        try
+        {
+            pending = start();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
+        }
+
+        return pending.IsCompletedSuccessfully ? pending.Result : pending.AsTask().GetAwaiter().GetResult();
     }
 
     private int Copy(Span<byte> buffer)

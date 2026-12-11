@@ -14,12 +14,14 @@ internal sealed class ChunkSink<T>(Func<Maybe<long>, CancellationToken, SinkRun<
 
     internal override async Task<Result<T>> Read(IByteSource source, CancellationToken cancellationToken)
     {
+        // Read before the read starts: a source may say less of itself once it is being read.
+        var length = source.Length;
         SinkRun<T>? run = null;
         try
         {
             await foreach (var chunk in source.Chunks.WithCancellation(cancellationToken).ConfigureAwait(false))
             {
-                run ??= open(source.Length, cancellationToken);
+                run ??= open(length, cancellationToken);
                 if (!await run.Offer(chunk).ConfigureAwait(false))
                 {
                     break;
@@ -27,7 +29,7 @@ internal sealed class ChunkSink<T>(Func<Maybe<long>, CancellationToken, SinkRun<
             }
 
             // The enumerator is disposed by now: the run gives its result once the source is released.
-            run ??= open(source.Length, cancellationToken);
+            run ??= open(length, cancellationToken);
             return await run.Complete().ConfigureAwait(false);
         }
         finally

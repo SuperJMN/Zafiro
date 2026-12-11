@@ -65,7 +65,7 @@ public class ReadAllTests
     }
 
     [Fact]
-    public async Task Sink_ToArray_gives_the_bytes_behind_a_pipe_under_a_zip_and_a_tee()
+    public async Task Sink_ToArray_gives_the_bytes_of_a_read_fed_through_a_pipe_under_a_zip_and_a_tee()
     {
         var source = Stated(Content.Length);
 

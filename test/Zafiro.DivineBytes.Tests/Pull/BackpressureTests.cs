@@ -21,7 +21,7 @@ public class BackpressureTests
         var content = new Synthetic(Size);
         var destination = new GatedDestination();
 
-        var writing = content.Source.WriteTo(destination);
+        var writing = await OnThePool(() => content.Source.WriteTo(destination));
         await destination.Waiting.WaitAsync(Guard);
         await Task.Delay(RunAhead);
         var ahead = content.HandedOut - destination.Written;
@@ -56,7 +56,7 @@ public class BackpressureTests
         var bytes = new byte[64 * MiB];
         var destination = new GatedDestination();
 
-        var writing = ByteSource.FromBytes(bytes).WriteTo(destination);
+        var writing = await OnThePool(() => ByteSource.FromBytes(bytes).WriteTo(destination));
         var returnedWhileWaiting = !writing.IsCompleted;
         destination.Open();
         var result = await writing.WaitAsync(Guard);
@@ -65,6 +65,10 @@ public class BackpressureTests
         Assert.True(result.IsSuccess);
         Assert.Equal(bytes.Length, destination.Written);
     }
+
+    /// <summary>The task a call returns, made on the thread pool and within the guard, so a call that blocks fails instead of hanging.</summary>
+    private static Task<Task<T>> OnThePool<T>(Func<Task<T>> call) =>
+        Task.Factory.StartNew(call, CancellationToken.None, TaskCreationOptions.None, TaskScheduler.Default).WaitAsync(Guard);
 
     /// <summary>The bytes of the synthetic content: position <c>p</c> holds <c>p % 251</c>.</summary>
     private static ReadOnlySpan<byte> Expected(long position, int count) => Pattern.AsSpan((int)(position % 251), count);

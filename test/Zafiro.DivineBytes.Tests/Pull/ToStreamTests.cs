@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 
 namespace Zafiro.DivineBytes.Pull.Tests;
 
@@ -77,6 +78,25 @@ public class ToStreamTests
     }
 
     [Fact]
+    public async Task Read_and_Dispose_on_a_thread_with_a_single_threaded_synchronization_context_complete_when_the_source_awaits_on_that_context()
+    {
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var thread = new SingleThreadedContext();
+
+        var read = await thread.Run(() =>
+        {
+            var stream = ByteSource.FromChunks(cancellationToken => CapturingChunks(released, cancellationToken)).ToStream();
+            var buffer = new byte[2];
+            stream.ReadExactly(buffer);
+            stream.Dispose();
+            return buffer;
+        }).WaitAsync(Guard);
+        await released.Task.WaitAsync(Guard);
+
+        Assert.Equal([1, 2], read);
+    }
+
+    [Fact]
     public async Task WriteTo_awaited_by_blocking_on_a_thread_with_a_single_threaded_synchronization_context_completes()
     {
         var probe = new Probe(Text);
@@ -120,6 +140,27 @@ public class ToStreamTests
         var second = Record.Exception(() => stream.Read(buffer));
 
         Assert.Equal((Probe.Failure, Probe.Failure), (first?.Message, second?.Message));
+    }
+
+    /// <summary>
+    /// Chunks of one byte from code that awaits without <c>ConfigureAwait(false)</c>, as an application's does, also
+    /// while it is released, which it signals.
+    /// </summary>
+    private static async IAsyncEnumerable<ReadOnlyMemory<byte>> CapturingChunks(TaskCompletionSource released, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        try
+        {
+            for (byte value = 1; value <= 4; value++)
+            {
+                await Task.Delay(1, cancellationToken);
+                yield return new[] { value };
+            }
+        }
+        finally
+        {
+            await Task.Delay(1, CancellationToken.None);
+            released.TrySetResult();
+        }
     }
 
     private static IByteSource StreamSource(Probe probe) => ByteSource.FromStreamFactory(probe.OpenStream, chunkSize: Probe.ChunkSize);

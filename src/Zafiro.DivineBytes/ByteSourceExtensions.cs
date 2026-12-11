@@ -150,7 +150,7 @@ public static class ByteSourceExtensions
     /// holds the destination open, and the destination is kept.
     /// </remarks>
     public static Task<Result> WriteTo(this IByteSource byteSource, string path, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
-        => WriteToFile(LocalDisk, path, Maybe<string>.None, stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken));
+        => WriteToFile(Pull.FileReplacement.LocalDisk, path, Maybe<string>.None, stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken));
 
     /// <summary>
     /// <see cref="WriteTo(IByteSource, string, TimeSpan?, IScheduler?, CancellationToken)"/> with its temporary file in
@@ -170,7 +170,7 @@ public static class ByteSourceExtensions
             throw new ArgumentNullException(nameof(temporaryDirectory));
         }
 
-        return WriteToFile(LocalDisk, path, Maybe.From(temporaryDirectory), stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken));
+        return WriteToFile(Pull.FileReplacement.LocalDisk, path, Maybe.From(temporaryDirectory), stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken));
     }
 
     /// <summary>
@@ -205,9 +205,7 @@ public static class ByteSourceExtensions
     /// </summary>
     [Obsolete("Use WriteTo: the consumer owns every chunk an IByteSource emits, so no copy is needed.")]
     public static Task<Result> WriteToSafe(this IByteSource byteSource, string path, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
-        => WriteToFile(LocalDisk, path, Maybe<string>.None, stream => byteSource.WriteToSafe(stream, chunkReadTimeout, scheduler, cancellationToken));
-
-    private static readonly IFileSystem LocalDisk = Pull.FileReplacement.LocalDisk;
+        => WriteToFile(Pull.FileReplacement.LocalDisk, path, Maybe<string>.None, stream => byteSource.WriteToSafe(stream, chunkReadTimeout, scheduler, cancellationToken));
 
     private static async Task<Result> WriteToFile(IFileSystem fileSystem, string path, Maybe<string> temporaryDirectory, Func<Stream, Task<Result>> write)
     {

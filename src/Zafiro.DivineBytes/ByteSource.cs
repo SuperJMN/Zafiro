@@ -8,23 +8,28 @@ using Zafiro.Reactive;
 namespace Zafiro.DivineBytes;
 
 /// <summary>
-/// A reactive source of byte arrays with optional length metadata.
+/// An <see cref="IByteSource"/> over an observable of chunks, and the factory methods that build the sources
+/// of this package.
 /// </summary>
+/// <remarks>
+/// A source built from an observable (the constructors, <see cref="FromByteObservable(IObservable{byte[]}, Maybe{long})"/>
+/// and <see cref="FromByteChunks"/>) meets the contract of <see cref="IByteSource"/> when that observable does:
+/// it is cold, every subscription to it yields the whole sequence and releases what it acquired, it never touches
+/// an array again after emitting it, and the length given, if any, is the number of bytes it yields.
+/// </remarks>
 public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default) : IByteSource
 {
     private const int DefaultBufferSize = 1_048_576;
 
-    /// <summary>
-    /// Exposes the underlying observable of byte[] blocks.
-    /// </summary>
+    /// <inheritdoc />
     public IObservable<byte[]> Bytes => bytes;
 
     /// <inheritdoc />
     public Maybe<long> Length => length;
 
     /// <summary>
-    /// Constructor overload that accepts an observable of byte chunks (IEnumerable<byte>) 
-    /// and transforms each chunk into a byte array internally.
+    /// Constructor overload that accepts an observable of byte chunks (IEnumerable&lt;byte&gt;)
+    /// and copies each chunk into a new byte array, which the consumer owns.
     /// </summary>
     public ByteSource(IObservable<IEnumerable<byte>> byteChunks, Maybe<long> length = default) : this(byteChunks.Select(x => x.ToArray()), length)
     {
@@ -34,6 +39,10 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// Creates a ByteSource from a byte array. The data is split into chunks of the specified bufferSize.
     /// The length is automatically taken as bytes.Length.
     /// </summary>
+    /// <remarks>
+    /// Meets the contract of <see cref="IByteSource"/> with nothing to open or release: every subscription
+    /// copies the array, as it is at that moment, into new chunks.
+    /// </remarks>
     /// <param name="bytes">Source array of bytes.</param>
     /// <param name="bufferSize">Size of each emitted chunk.</param>
     /// <returns>An IByteSource.</returns>
@@ -44,9 +53,15 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     }
 
     /// <summary>
-    /// Creates a ByteSource from an observable of byte chunks (IEnumerable<byte>).
+    /// Creates a ByteSource from an observable of byte chunks (IEnumerable&lt;byte&gt;).
     /// </summary>
+    /// <remarks>
+    /// The source subscribes to <paramref name="byteChunks"/> once per subscription and copies each chunk into a
+    /// new array, so it meets the contract of <see cref="IByteSource"/> when the observable is cold, yields the
+    /// whole sequence every time and releases what each subscription acquires.
+    /// </remarks>
     /// <param name="byteChunks">Observable sequence where each item is a chunk of bytes (IEnumerable&lt;byte&gt;).</param>
+    /// <param name="length">The number of bytes each subscription yields, when it is known without reading them.</param>
     /// <returns>An IByteSource.</returns>
     public static IByteSource FromByteChunks(IObservable<IEnumerable<byte>> byteChunks, Maybe<long> length = default)
     {
@@ -56,13 +71,21 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// <summary>
     /// Creates a ByteSource from an observable of byte arrays.
     /// </summary>
+    /// <remarks>
+    /// The source is <paramref name="byteObservable"/> as it is, so the observable has to meet the contract of
+    /// <see cref="IByteSource"/> itself: cold, the whole sequence for every subscription, what a subscription
+    /// acquires released when it ends, and no array touched again after it is emitted. A hot or single-use
+    /// observable makes a source that breaks the contract for its consumers.
+    /// </remarks>
     /// <param name="byteObservable">Observable sequence where each item is an array of bytes.</param>
+    /// <param name="length">The number of bytes each subscription yields, when it is known without reading them.</param>
     /// <returns>An IByteSource.</returns>
     public static IByteSource FromByteObservable(IObservable<byte[]> byteObservable, Maybe<long> length = default)
     {
         return new ByteSource(byteObservable, length);
     }
 
+    /// <inheritdoc cref="FromByteObservable(IObservable{byte[]}, Maybe{long})" />
     public static IByteSource FromByteObservable(IObservable<byte[]> byteObservable, long length)
     {
         return new ByteSource(byteObservable, Maybe.From(length));
@@ -71,6 +94,10 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// <summary>
     /// Concatenates byte sources while preserving the total length when every source provides it.
     /// </summary>
+    /// <remarks>
+    /// Meets the contract of <see cref="IByteSource"/> as its parts do. A subscription subscribes to one part
+    /// at a time, in order, so a part opens its resources only when the previous one has completed.
+    /// </remarks>
     public static IByteSource Concat(params IByteSource[] sources)
     {
         return Concat((IEnumerable<IByteSource>)sources);
@@ -79,6 +106,10 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// <summary>
     /// Concatenates byte sources while preserving the total length when every source provides it.
     /// </summary>
+    /// <remarks>
+    /// Meets the contract of <see cref="IByteSource"/> as its parts do. A subscription subscribes to one part
+    /// at a time, in order, so a part opens its resources only when the previous one has completed.
+    /// </remarks>
     public static IByteSource Concat(IEnumerable<IByteSource> sources)
     {
         var sourceList = sources.ToList();
@@ -99,7 +130,13 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// Creates a ByteSource from a synchronous Stream factory.
     /// Use the overload that accepts <see cref="Maybe{T}"/> when the length is known without opening the stream.
     /// </summary>
-    /// <param name="streamFactory">A factory method that returns a Stream to read from.</param>
+    /// <remarks>
+    /// Meets the contract of <see cref="IByteSource"/> when <paramref name="streamFactory"/> returns a new stream,
+    /// at the start of the content, on every call: each subscription calls it once, reads that stream to its end
+    /// and disposes it when the subscription completes, fails or is disposed. Creating the source does not call
+    /// the factory.
+    /// </remarks>
+    /// <param name="streamFactory">A factory method that returns a new Stream to read from. The source owns the stream it returns.</param>
     /// <param name="bufferSize">Size of each emitted chunk.</param>
     /// <returns>An IByteSource.</returns>
     public static IByteSource FromStreamFactory(
@@ -109,6 +146,10 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
         return FromStreamFactory(streamFactory, Maybe<long>.None, bufferSize);
     }
 
+    /// <inheritdoc cref="FromStreamFactory(Func{Stream}, int)" />
+    /// <param name="streamFactory">A factory method that returns a new Stream to read from. The source owns the stream it returns.</param>
+    /// <param name="length">The number of bytes of every stream the factory returns, when it is known without opening one.</param>
+    /// <param name="bufferSize">Size of each emitted chunk.</param>
     public static IByteSource FromStreamFactory(
         Func<Stream> streamFactory,
         Maybe<long> length,
@@ -118,11 +159,19 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     }
 
     /// <summary>
-    /// Creates a ByteSource from a Stream instance.
+    /// Creates a single-use ByteSource from a Stream instance. Prefer
+    /// <see cref="FromStreamFactory(Func{Stream}, int)"/> or <see cref="FromAsyncStreamFactory(Func{Task{Stream}}, int)"/>.
     /// </summary>
-    /// <param name="stream">An existing Stream instance.</param>
+    /// <remarks>
+    /// This source does not meet the contract of <see cref="IByteSource"/>, because a stream that is already
+    /// open can be read only once: the first subscription reads <paramref name="stream"/> from its current
+    /// position and disposes it, and a later subscription fails. The stream is not disposed if the source is
+    /// never subscribed. Do not hand such a source to code that may read it more than once, such as code that
+    /// measures or hashes a source before writing it.
+    /// </remarks>
+    /// <param name="stream">An existing Stream instance. The source disposes it after its first subscription.</param>
     /// <param name="bufferSize">Size of each emitted chunk.</param>
-    /// <returns>An IByteSource.</returns>
+    /// <returns>An IByteSource that can be subscribed once.</returns>
     public static IByteSource FromStream(
         Stream stream,
         int bufferSize = DefaultBufferSize)
@@ -135,6 +184,10 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
         return new ByteSource(stream.ToObservable(bufferSize), GetRemainingLength(stream));
     }
 
+    /// <inheritdoc cref="FromStream(Stream, int)" />
+    /// <param name="stream">An existing Stream instance. The source disposes it after its first subscription.</param>
+    /// <param name="length">The number of bytes left in the stream, when it is known.</param>
+    /// <param name="bufferSize">Size of each emitted chunk.</param>
     public static IByteSource FromStream(
         Stream stream,
         Maybe<long> length,
@@ -152,6 +205,10 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// Creates a ByteSource from a string using a specified encoding and buffer size.
     /// Length metadata is computed from the encoded byte count.
     /// </summary>
+    /// <remarks>
+    /// Meets the contract of <see cref="IByteSource"/> with nothing to open or release: every subscription
+    /// emits the encoded string in new chunks.
+    /// </remarks>
     /// <param name="str">The source string.</param>
     /// <param name="encoding">The text encoding to use. Defaults to UTF-8 if null.</param>
     /// <param name="bufferSize">Size of each emitted chunk.</param>
@@ -166,6 +223,10 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
         return new ByteSource(str.ToByteStream(encoding, bufferSize), Maybe.From((long)encoding.GetByteCount(str)));
     }
 
+    /// <summary>
+    /// Creates a ByteSource from a string encoded as UTF-8.
+    /// </summary>
+    /// <inheritdoc cref="FromString(string, Encoding?, int)" path="/remarks" />
     public static IByteSource FromString(
         string str)
     {
@@ -176,7 +237,15 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// Creates a ByteSource from an asynchronous Stream factory.
     /// Use the overload that accepts <see cref="Maybe{T}"/> when the length is known before the stream is created.
     /// </summary>
-    /// <param name="streamFactory">A factory method that returns a Task of a Stream to read from.</param>
+    /// <remarks>
+    /// Meets the contract of <see cref="IByteSource"/> when <paramref name="streamFactory"/> produces a new
+    /// stream, at the start of the content, on every call: each subscription calls it once, reads that stream to
+    /// its end and disposes it when the subscription completes, fails or is disposed. Creating the source does
+    /// not call the factory, and a factory that fails makes that subscription fail. This is the factory for
+    /// content that has to be requested, such as a download: the request is made when the source is read.
+    /// </remarks>
+    /// <param name="streamFactory">A factory method that returns a Task of a new Stream to read from. The source owns the stream it produces.</param>
+    /// <param name="bufferSize">Size of each emitted chunk.</param>
     /// <returns>An IByteSource.</returns>
     public static IByteSource FromAsyncStreamFactory(
         Func<Task<Stream>> streamFactory,
@@ -185,6 +254,10 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
         return FromAsyncStreamFactory(streamFactory, Maybe<long>.None, bufferSize);
     }
 
+    /// <inheritdoc cref="FromAsyncStreamFactory(Func{Task{Stream}}, int)" />
+    /// <param name="streamFactory">A factory method that returns a Task of a new Stream to read from. The source owns the stream it produces.</param>
+    /// <param name="length">The number of bytes of every stream the factory produces, when it is known without creating one.</param>
+    /// <param name="bufferSize">Size of each emitted chunk.</param>
     public static IByteSource FromAsyncStreamFactory(
         Func<Task<Stream>> streamFactory,
         Maybe<long> length,
@@ -198,9 +271,17 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// which is then transformed into a ByteSource. The resource is created lazily on subscription
     /// and disposed automatically when the stream completes or errors.
     /// </summary>
+    /// <remarks>
+    /// Meets the contract of <see cref="IByteSource"/> when the source built from the resource does: each
+    /// subscription calls <paramref name="resourceFactory"/> once and disposes that resource when the
+    /// subscription completes, fails or is disposed, so two subscriptions never share a resource. Creating the
+    /// source does not call the factory. A failed <see cref="Result{T}"/> of the factory makes the subscription
+    /// fail with its error.
+    /// </remarks>
     /// <typeparam name="T">The type of the disposable resource.</typeparam>
     /// <param name="resourceFactory">Async factory that creates the disposable resource wrapped in a Result.</param>
     /// <param name="byteSourceFactory">Function that creates an IByteSource from the resource.</param>
+    /// <param name="length">The number of bytes each subscription yields, when it is known without reading them.</param>
     /// <returns>An IByteSource that manages the resource lifecycle.</returns>
     public static IByteSource FromDisposableAsync<T>(
         Func<Task<Result<T>>> resourceFactory,
@@ -222,7 +303,9 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// <typeparam name="T">The type of the disposable resource.</typeparam>
     /// <param name="resourceFactory">Async factory that creates the disposable resource wrapped in a Result.</param>
     /// <param name="transform">Function that transforms the resource into a Result&lt;IByteSource&gt;.</param>
+    /// <param name="length">The number of bytes each subscription yields, when it is known without reading them.</param>
     /// <returns>An IByteSource that manages the resource lifecycle.</returns>
+    /// <inheritdoc cref="FromDisposableAsync{T}(Func{Task{Result{T}}}, Func{T, IByteSource}, Maybe{long})" path="/remarks" />
     public static IByteSource FromDisposableAsync<T>(
         Func<Task<Result<T>>> resourceFactory,
         Func<T, Result<IByteSource>> transform,
@@ -244,7 +327,9 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// <typeparam name="T">The type of the disposable resource.</typeparam>
     /// <param name="resourceFactory">Async factory that creates the disposable resource wrapped in a Result.</param>
     /// <param name="transformAsync">Async function that transforms the resource into a Result&lt;IByteSource&gt;.</param>
+    /// <param name="length">The number of bytes each subscription yields, when it is known without reading them.</param>
     /// <returns>An IByteSource that manages the resource lifecycle.</returns>
+    /// <inheritdoc cref="FromDisposableAsync{T}(Func{Task{Result{T}}}, Func{T, IByteSource}, Maybe{long})" path="/remarks" />
     public static IByteSource FromDisposableAsync<T>(
         Func<Task<Result<T>>> resourceFactory,
         Func<T, Task<Result<IByteSource>>> transformAsync,

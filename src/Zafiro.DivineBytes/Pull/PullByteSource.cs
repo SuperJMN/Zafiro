@@ -1,4 +1,5 @@
 using System.Reactive.Linq;
+using System.Runtime.CompilerServices;
 using CSharpFunctionalExtensions;
 
 namespace Zafiro.DivineBytes.Pull;
@@ -35,7 +36,8 @@ internal abstract class PullByteSource : IByteSource
 /// <summary>
 /// The source whose read is a function from the token of the read to its chunks. Once that token is cancelled, a
 /// <c>MoveNextAsync</c> ends with an <see cref="OperationCanceledException"/>, also when what it waited for, such as
-/// the read of a stream that ignores its token, returns a chunk or the end: a read that is cancelled never goes on.
+/// the read of a stream that ignores its token, returns a chunk or the end: a read that is cancelled never goes on. Every pull source is one, so this is the one
+/// place that decides it.
 /// </summary>
 /// <param name="read">
 /// Starts a read. It does no work until the first <c>MoveNextAsync</c> of what it returns, and never yields an
@@ -54,33 +56,19 @@ internal sealed class ChunkSource(Func<CancellationToken, IAsyncEnumerable<ReadO
     {
         public IAsyncEnumerator<ReadOnlyMemory<byte>> GetAsyncEnumerator(CancellationToken cancellationToken = default)
         {
-            return new Read(read(cancellationToken).GetAsyncEnumerator(cancellationToken), cancellationToken);
-        }
-    }
-
-    /// <summary>A read that ends as cancelled at the first step that returns once its token is cancelled.</summary>
-    private sealed class Read(IAsyncEnumerator<ReadOnlyMemory<byte>> chunks, CancellationToken cancellationToken) : IAsyncEnumerator<ReadOnlyMemory<byte>>
-    {
-        public ReadOnlyMemory<byte> Current => chunks.Current;
-
-        public ValueTask<bool> MoveNextAsync()
-        {
-            var next = chunks.MoveNextAsync();
-            return next.IsCompletedSuccessfully ? Checked(next.Result) : Awaited(next);
+            return Checked(cancellationToken).GetAsyncEnumerator(cancellationToken);
         }
 
-        public ValueTask DisposeAsync() => chunks.DisposeAsync();
-
-        private ValueTask<bool> Checked(bool more)
+        /// <summary>The read, ended as cancelled at the first step that returns once its token is cancelled.</summary>
+        private async IAsyncEnumerable<ReadOnlyMemory<byte>> Checked([EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            return cancellationToken.IsCancellationRequested ? ValueTask.FromCanceled<bool>(cancellationToken) : ValueTask.FromResult(more);
-        }
+            await foreach (var chunk in read(cancellationToken).WithCancellation(cancellationToken).ConfigureAwait(false))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return chunk;
+            }
 
-        private async ValueTask<bool> Awaited(ValueTask<bool> next)
-        {
-            var more = await next.ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            return more;
         }
     }
 }

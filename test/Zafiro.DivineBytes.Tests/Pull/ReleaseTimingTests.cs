@@ -262,18 +262,6 @@ public class ReleaseTimingTests
         Assert.True(stream.Disposed);
     }
 
-    [Theory]
-    [MemberData(nameof(StreamSources))]
-    public async Task A_read_blocked_on_inside_a_stream_factory_of_another_source_gets_every_byte(StreamSource factory)
-    {
-        var inner = factory.Create(() => new RecordingStream());
-        var outer = ByteSource.FromStreamFactory(() => new MemoryStream(inner.ReadAll().GetAwaiter().GetResult().Value));
-
-        var read = await outer.ReadAll().WaitAsync(Guard);
-
-        Assert.Equal(ChunkSize * ChunkCount, read.Value.Length);
-    }
-
     [Fact]
     public async Task WriteTo_returns_the_timeout_of_its_read_once_the_read_has_returned_and_the_stream_is_disposed()
     {

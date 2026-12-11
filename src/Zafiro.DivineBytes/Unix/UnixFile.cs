@@ -1,8 +1,11 @@
-using System.Reactive.Linq;
 using CSharpFunctionalExtensions;
 
 namespace Zafiro.DivineBytes.Unix;
 
+/// <summary>
+/// A named byte source with the Unix permissions and owner to record for it in an image or archive.
+/// The permissions and owner are metadata: they never change the bytes or the length, which are those of the wrapped source.
+/// </summary>
 public class UnixFile : INamedByteSource, IPermissioned, IOwned
 {
     private readonly INamedByteSource inner;
@@ -16,15 +19,9 @@ public class UnixFile : INamedByteSource, IPermissioned, IOwned
         OwnerId = ownerId;
     }
 
-    public IObservable<byte[]> Bytes
-        => Permissions.OwnerRead
-            ? inner.Bytes
-            : Observable.Empty<byte[]>();
+    public IObservable<byte[]> Bytes => inner.Bytes;
 
-    public Maybe<long> Length
-        => Permissions.OwnerRead
-            ? inner.Length
-            : Maybe.From(0L);
+    public Maybe<long> Length => inner.Length;
 
     public IDisposable Subscribe(IObserver<byte[]> observer)
     {

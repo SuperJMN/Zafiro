@@ -136,5 +136,7 @@ Result<Path> checkedPath = Path.Create(userInput);
   own that reuses its buffers: every source this package creates emits fresh
   arrays.
 - **Unix metadata** (`Zafiro.DivineBytes.Unix`: `ToUnixDirectory`,
-  `UnixPermissions`) adds owners and permissions to a container tree. It is
-  young and has no consumers outside the package yet.
+  `UnixPermissions`) adds owners and permissions to a container tree. They are
+  metadata: a `UnixFile` always has the bytes and length of the source it
+  wraps. Without an `IMetadataResolver`, directories are `0755`, files `0644`
+  and the owner id is `0`; pass a resolver for executables or other modes.

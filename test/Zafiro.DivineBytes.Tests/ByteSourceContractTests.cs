@@ -19,33 +19,39 @@ public class ByteSourceContractTests
 
     public static TheoryData<Factory> FactoriesOverAResource => new(AllFactories.Where(factory => factory.OpensPerRead > 0));
 
+    public static TheoryData<Factory> FactoriesWithALength => new(AllFactories.Where(factory => factory.KnowsItsLength));
+
     private static Factory[] AllFactories =>
     [
-        new("FromBytes", 0, probe => ByteSource.FromBytes(probe.Content, ChunkSize)),
-        new("FromString", 0, probe => ByteSource.FromString(probe.Text, Encoding.UTF8, ChunkSize)),
-        new("FromStreamFactory", 1, probe => ByteSource.FromStreamFactory(() => probe.OpenStream(), ChunkSize)),
-        new("FromStreamFactory with a length", 1, probe => ByteSource.FromStreamFactory(() => probe.OpenStream(), Maybe.From(probe.Content.LongLength), ChunkSize)),
-        new("FromAsyncStreamFactory", 1, probe => ByteSource.FromAsyncStreamFactory(() => Task.FromResult(probe.OpenStream()), ChunkSize)),
-        new("FromAsyncStreamFactory with a length", 1, probe => ByteSource.FromAsyncStreamFactory(() => Task.FromResult(probe.OpenStream()), Maybe.From(probe.Content.LongLength), ChunkSize)),
-        new("Concat of sources in memory", 0, probe => ByteSource.Concat(
+        new("FromBytes", 0, true, probe => ByteSource.FromBytes(probe.Content, ChunkSize)),
+        new("FromString", 0, true, probe => ByteSource.FromString(probe.Text, Encoding.UTF8, ChunkSize)),
+        new("FromStreamFactory", 1, false, probe => ByteSource.FromStreamFactory(() => probe.OpenStream(), ChunkSize)),
+        new("FromStreamFactory with a length", 1, true, probe => ByteSource.FromStreamFactory(() => probe.OpenStream(), Maybe.From(probe.Content.LongLength), ChunkSize)),
+        new("FromAsyncStreamFactory", 1, false, probe => ByteSource.FromAsyncStreamFactory(() => Task.FromResult(probe.OpenStream()), ChunkSize)),
+        new("FromAsyncStreamFactory with a length", 1, true, probe => ByteSource.FromAsyncStreamFactory(() => Task.FromResult(probe.OpenStream()), Maybe.From(probe.Content.LongLength), ChunkSize)),
+        new("Concat of sources in memory", 0, true, probe => ByteSource.Concat(
             ByteSource.FromBytes(probe.Content[..Half], ChunkSize),
             ByteSource.FromString(probe.Text[Half..], Encoding.UTF8, ChunkSize))),
-        new("Concat of sources over streams", 2, probe => ByteSource.Concat(
+        new("Concat of sources over streams", 2, true, probe => ByteSource.Concat(
             ByteSource.FromStreamFactory(() => probe.OpenStream(..Half), Maybe.From((long)Half), ChunkSize),
             ByteSource.FromStreamFactory(() => probe.OpenStream(Half..), Maybe.From((long)probe.Content.Length - Half), ChunkSize))),
-        new("FromDisposableAsync", 1, probe => ByteSource.FromDisposableAsync(
-            () => Task.FromResult(Result.Success(probe.OpenResource())),
-            resource => resource.Content)),
-        new("FromDisposableAsync with a transform", 1, probe => ByteSource.FromDisposableAsync(
-            () => Task.FromResult(Result.Success(probe.OpenResource())),
-            resource => Result.Success(resource.Content))),
-        new("FromDisposableAsync with an asynchronous transform", 1, probe => ByteSource.FromDisposableAsync(
-            () => Task.FromResult(Result.Success(probe.OpenResource())),
-            resource => Task.FromResult(Result.Success(resource.Content)))),
+        new("FromDisposableAsync", 1, false, probe => ByteSource.FromDisposableAsync(
+            () => Task.FromResult(Result.Success(probe.OpenLease())),
+            lease => lease.Content)),
+        new("FromDisposableAsync with a transform", 1, false, probe => ByteSource.FromDisposableAsync(
+            () => Task.FromResult(Result.Success(probe.OpenLease())),
+            lease => Result.Success(lease.Content))),
+        new("FromDisposableAsync with an asynchronous transform", 1, false, probe => ByteSource.FromDisposableAsync(
+            () => Task.FromResult(Result.Success(probe.OpenLease())),
+            lease => Task.FromResult(Result.Success(lease.Content)))),
+        new("FromDisposableAsync with a length", 1, true, probe => ByteSource.FromDisposableAsync(
+            () => Task.FromResult(Result.Success(probe.OpenLease())),
+            lease => lease.Content,
+            Maybe.From(probe.Content.LongLength))),
     ];
 
     [Theory]
-    [MemberData(nameof(Factories))]
+    [MemberData(nameof(FactoriesOverAResource))]
     public void Creating_a_source_opens_nothing(Factory factory)
     {
         var probe = new Probe(Text);
@@ -104,14 +110,23 @@ public class ByteSourceContractTests
     }
 
     [Theory]
-    [MemberData(nameof(Factories))]
-    public async Task Length_when_present_is_the_number_of_bytes_read(Factory factory)
+    [MemberData(nameof(FactoriesWithALength))]
+    public async Task Length_is_the_number_of_bytes_read(Factory factory)
     {
         var source = factory.Create(new Probe(Text));
 
         var read = await source.ReadAll().WaitAsync(Guard);
 
-        Assert.Equal(read.Value.LongLength, source.Length.GetValueOrDefault(read.Value.LongLength));
+        Assert.Equal(read.Value.LongLength, source.Length.Value);
+    }
+
+    [Theory]
+    [MemberData(nameof(Factories))]
+    public void Length_is_known_only_when_the_factory_is_given_it_or_holds_the_content(Factory factory)
+    {
+        var source = factory.Create(new Probe(Text));
+
+        Assert.Equal(factory.KnowsItsLength, source.Length.HasValue);
     }
 
     [Theory]
@@ -158,8 +173,11 @@ public class ByteSourceContractTests
         Assert.Equal(probe.Opened, probe.Released);
     }
 
-    /// <summary>A factory of <see cref="ByteSource"/> and the resources one read of its source opens.</summary>
-    public sealed record Factory(string Name, int OpensPerRead, Func<Probe, IByteSource> Create)
+    /// <summary>
+    /// A factory of <see cref="ByteSource"/>, the resources one read of its source opens and whether its source
+    /// has a <see cref="IByteSource.Length"/>.
+    /// </summary>
+    public sealed record Factory(string Name, int OpensPerRead, bool KnowsItsLength, Func<Probe, IByteSource> Create)
     {
         public override string ToString() => Name;
     }
@@ -205,10 +223,10 @@ public class ByteSourceContractTests
 
         public Stream OpenStream(Range range) => new ContentStream(Content[range], failsAfterTheFirstChunk, Open());
 
-        public Resource OpenResource()
+        public Lease OpenLease()
         {
             var content = ByteSource.FromStreamFactory(() => new ContentStream(Content, failsAfterTheFirstChunk, () => { }), ChunkSize);
-            return new Resource(content, Open());
+            return new Lease(content, Open());
         }
 
         private Action Open()
@@ -230,7 +248,7 @@ public class ByteSourceContractTests
     }
 
     /// <summary>A disposable that is not the stream its content is read from.</summary>
-    public sealed class Resource(IByteSource content, Action release) : IDisposable
+    public sealed class Lease(IByteSource content, Action release) : IDisposable
     {
         public IByteSource Content => content;
 

@@ -35,8 +35,8 @@ namespace Zafiro.DivineBytes;
 /// </item>
 /// <item>
 /// <term>Errors.</term>
-/// <description>A failure to produce the bytes arrives through <c>OnError</c> of the subscription, never as an
-/// exception thrown when the source is created. The operations that return a
+/// <description>A failure to produce the bytes arrives through <c>OnError</c> of the subscription. Creating
+/// a source throws only for an invalid argument, such as a null stream. The operations that return a
 /// <c>Result</c>, such as <c>ReadAll</c> and <c>WriteTo</c>, turn it into a
 /// failure.</description>
 /// </item>
@@ -51,8 +51,9 @@ namespace Zafiro.DivineBytes;
 /// <para>
 /// The factory methods of <see cref="ByteSource"/> say how each one meets the contract. A source over data that
 /// can be read only once, such as an open <see cref="Stream"/> or the body of an HTTP response, is built from a
-/// factory of that data (<see cref="ByteSource.FromStreamFactory(Func{Stream}, int)"/>), which every subscription
-/// calls, not from the data.
+/// factory of that data (<see cref="ByteSource.FromStreamFactory(Func{Stream}, int)"/> or
+/// <see cref="ByteSource.FromAsyncStreamFactory(Func{Task{Stream}}, int)"/>), which every subscription calls,
+/// not from the data.
 /// </para>
 /// </remarks>
 public interface IByteSource : IObservable<byte[]>

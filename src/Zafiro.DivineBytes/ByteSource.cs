@@ -243,6 +243,7 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// its end and disposes it when the subscription completes, fails or is disposed. Creating the source does
     /// not call the factory, and a factory that fails makes that subscription fail. This is the factory for
     /// content that has to be requested, such as a download: the request is made when the source is read.
+    /// Known gap: a stream the factory produces after the subscription was disposed is not disposed yet.
     /// </remarks>
     /// <param name="streamFactory">A factory method that returns a Task of a new Stream to read from. The source owns the stream it produces.</param>
     /// <param name="bufferSize">Size of each emitted chunk.</param>
@@ -276,7 +277,8 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// subscription calls <paramref name="resourceFactory"/> once and disposes that resource when the
     /// subscription completes, fails or is disposed, so two subscriptions never share a resource. Creating the
     /// source does not call the factory. A failed <see cref="Result{T}"/> of the factory makes the subscription
-    /// fail with its error.
+    /// fail with its error. Known gap: the resource is not disposed yet when the function that builds the source
+    /// from it throws or returns a failure, nor when the factory produces it after the subscription was disposed.
     /// </remarks>
     /// <typeparam name="T">The type of the disposable resource.</typeparam>
     /// <param name="resourceFactory">Async factory that creates the disposable resource wrapped in a Result.</param>

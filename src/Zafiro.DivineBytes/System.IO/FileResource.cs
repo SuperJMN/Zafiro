@@ -14,5 +14,6 @@ internal class FileResource(IFileInfo info) : INamedByteSource
     }
 
     public IObservable<byte[]> Bytes => Source.Bytes;
+    public IAsyncEnumerable<ReadOnlyMemory<byte>> Chunks => Source.Chunks;
     public Maybe<long> Length => Source.Length;
 }

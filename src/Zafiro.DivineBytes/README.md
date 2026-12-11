@@ -67,6 +67,12 @@ it pushes ahead of the reader, without a limit, and drops the queue when it ends
 `IAsyncEnumerable<string>`: each read enumerates the lines again and yields each
 one, followed by `newLine` (`"\n"` by default), as a chunk.
 
+`Resource`, `ResourceWithPath` and `UnixFile` read the source they wrap through
+its `Chunks`. A decorator of your own forwards it too
+(`public IAsyncEnumerable<ReadOnlyMemory<byte>> Chunks => inner.Chunks;`):
+otherwise its `Chunks` reads its `Bytes`, and a source built on `Chunks` behind
+it reads ahead of the reader and releases what it acquired later.
+
 Over `Chunks`, a transformation and a consumer are values too. A `Pipe` turns a
 source into another, a `Sink<T>` consumes one read into a `T`, and
 `source.Run(sink)` is what reads: it returns a `Result` once the source is

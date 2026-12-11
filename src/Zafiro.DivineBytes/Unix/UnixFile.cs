@@ -21,6 +21,8 @@ public class UnixFile : INamedByteSource, IPermissioned, IOwned
 
     public IObservable<byte[]> Bytes => inner.Bytes;
 
+    public IAsyncEnumerable<ReadOnlyMemory<byte>> Chunks => inner.Chunks;
+
     public Maybe<long> Length => inner.Length;
 
     public IDisposable Subscribe(IObserver<byte[]> observer)

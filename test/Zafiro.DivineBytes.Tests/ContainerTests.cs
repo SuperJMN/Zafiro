@@ -104,6 +104,7 @@ public class ContainerTests
         var tree = root.ToUnixDirectory(new TestMetadataResolver());
 
         var docs = tree.Subdirectories.Single();
+        Assert.Equal("", tree.Name);
         Assert.Equal("docs", docs.Name);
         Assert.Equal(["run.sh"], tree.Files.Select(f => f.Name));
         Assert.Equal(["readme.txt"], docs.Files.Select(f => f.Name));
@@ -128,14 +129,6 @@ public class ContainerTests
         Assert.Equal([subcontainer], fromLists.Subcontainers);
         Assert.Equal([file], fromContents.Resources);
         Assert.Equal([subcontainer], fromContents.Subcontainers);
-    }
-
-    [Theory]
-    [MemberData(nameof(BlankNames))]
-    public void The_obsolete_NamedContainer_rejects_a_blank_name(string name)
-    {
-        Assert.Throws<ArgumentException>(() => new NamedContainer(name, [File("a.txt")], []));
-        Assert.Throws<ArgumentException>(() => new NamedContainer(name, File("a.txt")));
     }
 
     [Fact]

@@ -13,7 +13,7 @@ public class Container : INamedContainer
     /// <exception cref="ArgumentException"><paramref name="name"/> is null, empty or whitespace.</exception>
     public Container(string name, IEnumerable<INamedByteSource> files, IEnumerable<INamedContainer> directories)
     {
-        if (string.IsNullOrWhiteSpace(name))
+        if (!IsValidName(name))
         {
             throw new ArgumentException("A container must have a non-empty name", nameof(name));
         }
@@ -31,6 +31,10 @@ public class Container : INamedContainer
         : this(name, contents.OfType<INamedByteSource>(), contents.OfType<INamedContainer>())
     {
     }
+
+    // The one rule for a container's name: the constructors throw on it, and what builds containers from data
+    // checks it first to fail as a Result.
+    internal static bool IsValidName(string name) => !string.IsNullOrWhiteSpace(name);
 
     // Static factory method for fluent syntax
     public static Container Create(string name, IEnumerable<INamedByteSource> resources, IEnumerable<INamedContainer> subcontainers)

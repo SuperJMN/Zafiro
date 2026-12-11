@@ -18,7 +18,14 @@ public static class Extensions
         this IContainer container,
         IMetadataResolver? resolver = null)
     {
-        var builder = new UnixTreeBuilder(resolver ?? new DefaultMetadataResolver());
-        return builder.Build(container);
+        return new Root(container).ToUnixDirectory(resolver);
+    }
+
+    // UnixDirectory and IMetadataResolver take a name, and the name of a Unix tree's root is empty.
+    private sealed class Root(IContainer root) : INamedContainer
+    {
+        public string Name => "";
+        public IEnumerable<INamedContainer> Subcontainers => root.Subcontainers;
+        public IEnumerable<INamedByteSource> Resources => root.Resources;
     }
 }

@@ -11,7 +11,7 @@ public static class DictionaryToContainerExtensions
     /// A path is split on <c>/</c>, and empty segments are dropped, so <c>/a</c>, <c>a/</c> and <c>a</c> denote the
     /// same path. The build fails, naming the path, when two keys denote the same path, when a path is both a file
     /// and a directory, when a key has no segment, when a segment is <c>.</c> or <c>..</c>, or when a directory
-    /// segment is whitespace, which a <see cref="Container"/> cannot be named. Each directory lists its files and
+    /// segment is not a name a <see cref="Container"/> accepts (whitespace). Each directory lists its files and
     /// its subdirectories in the order of the first key that names them.
     /// </remarks>
     /// <param name="pathContents">Pairs whose keys are file paths and whose values are the files' content</param>
@@ -34,14 +34,14 @@ public static class DictionaryToContainerExtensions
 
     /// <summary>
     /// Builds a directory tree as <see cref="ToDirectoryTree(IEnumerable{KeyValuePair{string, IByteSource}})"/> does
-    /// and names its root. It fails when <paramref name="rootName"/> is empty or whitespace.
+    /// and names its root. It fails when <paramref name="rootName"/> is not a name a <see cref="Container"/> accepts.
     /// </summary>
     [Obsolete("Use ToDirectoryTree().Map(root => root.WithName(rootName)).")]
     public static Result<Container> ToDirectoryTree(this IEnumerable<KeyValuePair<string, IByteSource>> pathContents, string rootName)
     {
-        if (string.IsNullOrWhiteSpace(rootName))
+        if (!Container.IsValidName(rootName))
         {
-            return Result.Failure<Container>("The root name is empty");
+            return Result.Failure<Container>($"The root name '{rootName}' is not a container's name");
         }
 
         return pathContents.ToDirectoryTree().Map(root => root.WithName(rootName));
@@ -66,9 +66,9 @@ public static class DictionaryToContainerExtensions
                 return Result.Failure($"The key '{key}' has a '.' or '..' segment");
             }
 
-            if (segments[..^1].Any(string.IsNullOrWhiteSpace))
+            if (!segments[..^1].All(Container.IsValidName))
             {
-                return Result.Failure($"The key '{key}' has a whitespace directory segment");
+                return Result.Failure($"The key '{key}' has a directory segment that is not a container's name");
             }
 
             var directory = this;

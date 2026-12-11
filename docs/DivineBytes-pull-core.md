@@ -284,12 +284,16 @@ Stream ToStream();
   `Broadcast` is `Run(first.Zip(second))`.
 - **Inside a sink** (internal, for #196). A sink opens a *run* that takes
   chunks one at a time, each awaited, and ends with a `Result<T>` or is
-  abandoned. `Fold` and the named sinks implement it directly.
+  abandoned. A reader opens it with the length of the source (#181), when
+  the read yields its first chunk or reaches its end, so a read that fails
+  or is cancelled before either opens none and a sink that acquires when it
+  opens, such as `ToFile`, creates nothing. `Fold` and the named sinks
+  implement it directly.
   `FromReader` and `pipe.Into(sink)` consume a source, so `Run` hands them
   the source itself, and `Zip` and `Tee` feed them through a hand-over that
   holds one chunk: the offer completes when the reader has asked for it. What
-  such a sink is handed there is a source with no length that can be read
-  once.
+  such a sink is handed there is a source with the length of the one that is
+  read, that can be read once.
 - **`Broadcast` and `Zip`** read the source once and offer each chunk to
   every sink in turn, waiting for each. The bound: at most one chunk has
   been read from the source and not yet taken by every sink. The slowest

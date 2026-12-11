@@ -150,7 +150,7 @@ public static class ByteSourceExtensions
     /// holds the destination open, and the destination is kept.
     /// </remarks>
     public static Task<Result> WriteTo(this IByteSource byteSource, string path, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
-        => WriteToFile(LocalDisk, path, Maybe<string>.None, stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken));
+        => WriteToFile(Pull.FileReplacement.LocalDisk, path, Maybe<string>.None, stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken));
 
     /// <summary>
     /// <see cref="WriteTo(IByteSource, string, TimeSpan?, IScheduler?, CancellationToken)"/> with its temporary file in
@@ -170,7 +170,7 @@ public static class ByteSourceExtensions
             throw new ArgumentNullException(nameof(temporaryDirectory));
         }
 
-        return WriteToFile(LocalDisk, path, Maybe.From(temporaryDirectory), stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken));
+        return WriteToFile(Pull.FileReplacement.LocalDisk, path, Maybe.From(temporaryDirectory), stream => byteSource.WriteTo(stream, chunkReadTimeout, scheduler, cancellationToken));
     }
 
     /// <summary>
@@ -205,9 +205,7 @@ public static class ByteSourceExtensions
     /// </summary>
     [Obsolete("Use WriteTo: the consumer owns every chunk an IByteSource emits, so no copy is needed.")]
     public static Task<Result> WriteToSafe(this IByteSource byteSource, string path, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
-        => WriteToFile(LocalDisk, path, Maybe<string>.None, stream => byteSource.WriteToSafe(stream, chunkReadTimeout, scheduler, cancellationToken));
-
-    private static readonly IFileSystem LocalDisk = new global::System.IO.Abstractions.FileSystem();
+        => WriteToFile(Pull.FileReplacement.LocalDisk, path, Maybe<string>.None, stream => byteSource.WriteToSafe(stream, chunkReadTimeout, scheduler, cancellationToken));
 
     private static async Task<Result> WriteToFile(IFileSystem fileSystem, string path, Maybe<string> temporaryDirectory, Func<Stream, Task<Result>> write)
     {
@@ -216,46 +214,16 @@ public static class ByteSourceExtensions
             throw new ArgumentNullException(nameof(path));
         }
 
-        // The temporary name does not grow with the destination's, so any name the destination may have fits.
-        var directory = fileSystem.Path.GetDirectoryName(path);
-        var temporaryParent = temporaryDirectory.GetValueOrDefault(directory ?? string.Empty);
-        var random = fileSystem.Path.GetRandomFileName();
-        var temporary = fileSystem.Path.Combine(temporaryParent, $".{random}.tmp");
-
-        var created = Result.Try(() =>
-        {
-            foreach (var parent in new[] { directory, temporaryParent }.Where(parent => !string.IsNullOrWhiteSpace(parent)))
-            {
-                fileSystem.Directory.CreateDirectory(parent!);
-            }
-
-            return fileSystem.FileStream.New(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        });
-
+        var created = Pull.FileReplacement.Create(fileSystem, path, temporaryDirectory);
         if (created.IsFailure)
         {
             return Result.Failure(created.Error);
         }
 
-        var written = await Result.Try(async () =>
-            {
-                await using var stream = created.Value;
-                return await write(stream).ConfigureAwait(false);
-            })
-            .ConfigureAwait(false);
-
-        var outcome = written
-            .Bind(result => result)
-            .Bind(() => Result.Try(() => fileSystem.File.Move(temporary, path, overwrite: true)));
-
-        if (outcome.IsSuccess)
-        {
-            return outcome;
-        }
-
-        var removed = Result.Try(() => fileSystem.File.Delete(temporary));
-        return removed.IsSuccess
-            ? outcome
-            : Result.Failure($"{outcome.Error} (the temporary file {temporary} could not be deleted: {removed.Error})");
+        var file = created.Value;
+        var written = await Result.Try(() => write(file.Stream)).Bind(result => result).ConfigureAwait(false);
+        return written.IsSuccess
+            ? await file.Commit().ConfigureAwait(false)
+            : await file.Abandon(written.Error).ConfigureAwait(false);
     }
 }

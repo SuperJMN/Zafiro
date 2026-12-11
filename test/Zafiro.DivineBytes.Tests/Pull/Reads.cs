@@ -1,8 +1,8 @@
 namespace Zafiro.DivineBytes.Pull.Tests;
 
 /// <summary>
-/// Reads a source through <see cref="IByteSource.Chunks"/>, as an operator does. The tests of the pull carrier
-/// read this way until its terminals exist.
+/// Reads a source through <see cref="IByteSource.Chunks"/>, as an operator does: the view of the carrier, where a
+/// failed read throws and the chunks keep their sizes. The terminals give a <c>Result</c> instead.
 /// </summary>
 internal static class Reads
 {

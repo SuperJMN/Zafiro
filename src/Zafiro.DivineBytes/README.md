@@ -78,8 +78,10 @@ IByteSource restored = compressed.Through(Pipe.GUnzip());               // the o
 
 `Pipe.Deflate` and `Pipe.GZip` compress, `Pipe.Inflate` and `Pipe.GUnzip` undo
 them, and `Pipe.Encode` and `Pipe.Decode` wrap any other codec stream.
-`Sink.Sha256`, `Sink.Crc32` and `Sink.Count` hash and count a read, and
-`Sink.Fold` makes a sink of your own.
+`Sink.Sha256`, `Sink.Crc32` and `Sink.Count` hash and count a read,
+`Sink.ToArray` collects it, `Sink.To(stream)` writes it to a stream it neither
+flushes nor disposes, `Sink.ToFile(path)` replaces a file only once the read is
+whole, and `Sink.Fold` makes a sink of your own.
 
 A pipe and a sink hold no state of a read, so one instance serves any number of
 sources and reads. `Pipe.Create` and `Sink.FromReader` wrap a function of your

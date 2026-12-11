@@ -16,6 +16,7 @@ internal sealed class TeeRead<T>(IByteSource source, Sink<T> sink, TaskCompletio
 {
     private Result<T> outcome = Result.Failure<T>("The read stopped before the end of the source.");
     private Feed<T>? feed;
+    private Maybe<long> length;
     private IAsyncEnumerator<ReadOnlyMemory<byte>>? chunks;
     private bool released;
 
@@ -27,9 +28,18 @@ internal sealed class TeeRead<T>(IByteSource source, Sink<T> sink, TaskCompletio
     {
         try
         {
-            feed ??= new Feed<T>(sink.Open(cancellationToken));
-            chunks ??= source.Chunks.GetAsyncEnumerator(cancellationToken);
-            if (await chunks.MoveNextAsync().ConfigureAwait(false))
+            if (chunks is null)
+            {
+                // Read before the read starts: a source may say less of itself once it is being read.
+                length = source.Length;
+                chunks = source.Chunks.GetAsyncEnumerator(cancellationToken);
+            }
+
+            var more = await chunks.MoveNextAsync().ConfigureAwait(false);
+
+            // The run opens when the read has something for it: a chunk, or its end.
+            feed ??= new Feed<T>(sink.Open(length, cancellationToken));
+            if (more)
             {
                 Current = chunks.Current;
                 await feed.Offer(Current).ConfigureAwait(false);

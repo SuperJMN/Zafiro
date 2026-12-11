@@ -28,10 +28,14 @@ public static class ByteSourceExtensions
 
     /// <summary>
     /// Reads the entire IByteSource into memory as a single byte array.
-    /// Any error in the underlying observable (I/O, decoding, pipeline)
-    /// is captured and returned as a failed Result instead of throwing.
+    /// Any error in the underlying observable (I/O, decoding, pipeline) and the cancellation of
+    /// <paramref name="cancellationToken"/> are returned as a failed Result instead of throwing.
     /// </summary>
     /// <remarks>
+    /// The result arrives, also on failure and cancellation, once the source has released what it opened, as the
+    /// contract of <see cref="IByteSource"/> says: with a read of a stream still pending, when that read returns.
+    /// Known gap: a failure or a cancellation that arrives while a <see cref="ByteSource.Concat(IByteSource[])"/>
+    /// is opening its next part does not wait for that part, which is released shortly after the result.
     /// This buffers the complete source in memory. Use it only for payloads that are known to be small or when a
     /// target API really requires <c>byte[]</c>. For large payloads, stream to the destination or materialize to a
     /// temporary file at the boundary that requires seeking.
@@ -45,16 +49,11 @@ public static class ByteSourceExtensions
             throw new ArgumentNullException(nameof(source));
         }
 
-        return await Result.Try(async () =>
-        {
-            var data = await source.Bytes
-                .SelectMany(chunk => chunk)
-                .ToArray()
-                .ToTask(cancellationToken)
-                .ConfigureAwait(false);
+        // WriteTo decides how a read ends: the first failure or the cancellation, as a Result, once the source is released.
+        using var content = new MemoryStream();
+        var written = await source.WriteTo(content, cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            return data;
-        }).ConfigureAwait(false);
+        return written.Map(() => content.ToArray());
     }
 
     /// <summary>
@@ -76,18 +75,9 @@ public static class ByteSourceExtensions
             throw new ArgumentNullException(nameof(source));
         }
 
-        encoding ??= Encoding.UTF8;
+        var bytes = await source.ReadAll(cancellationToken).ConfigureAwait(false);
 
-        return await Result.Try(async () =>
-        {
-            var bytes = await source.Bytes
-                .SelectMany(chunk => chunk)
-                .ToArray()
-                .ToTask(cancellationToken)
-                .ConfigureAwait(false);
-
-            return encoding.GetString(bytes);
-        }).ConfigureAwait(false);
+        return bytes.Bind(content => Result.Try(() => (encoding ?? Encoding.UTF8).GetString(content)));
     }
 
     /// <summary>
@@ -121,6 +111,14 @@ public static class ByteSourceExtensions
     /// Final-result write (default is zero-copy): the result of the first failure, or a success once every chunk is written.
     /// A failed write, an error of the source, the read timeout and cancellation are returned as a failure, never thrown.
     /// </summary>
+    /// <remarks>
+    /// The result arrives once the source has released what it opened, as the contract of <see cref="IByteSource"/>
+    /// says. A failure that ends the write during a read of a stream (a failed write, the read timeout, the
+    /// cancellation) cancels that read through its token and arrives when the read returns: at once from a stream
+    /// that honours the token, and when the read ends from one that ignores it.
+    /// Known gap: a failure that arrives while a <see cref="ByteSource.Concat(IByteSource[])"/> is opening its
+    /// next part does not wait for that part, which is released shortly after the result.
+    /// </remarks>
     public static Task<Result> WriteTo(this IByteSource byteSource, Stream destination, TimeSpan? chunkReadTimeout = default, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
         => byteSource.WriteToChunked(destination, chunkReadTimeout, scheduler, cancellationToken).LastAsync().ToTask();
 

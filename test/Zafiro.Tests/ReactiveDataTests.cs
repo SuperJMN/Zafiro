@@ -54,13 +54,88 @@ namespace Zafiro.Tests
             Assert.False(stream.CanRead);
         }
 
+        [Fact]
+        public async Task ToObservable_disposes_the_stream_before_it_signals_the_completion()
+        {
+            var stream = new MemoryStream(new byte[] { 1, 2, 3 });
+            var readableAtCompletion = new TaskCompletionSource<bool>();
+
+            using var subscription = stream.ToObservable(1).Subscribe(_ => { }, () => readableAtCompletion.SetResult(stream.CanRead));
+
+            Assert.False(await readableAtCompletion.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        }
+
+        [Fact]
+        public async Task ToObservable_disposes_the_stream_before_it_signals_the_error()
+        {
+            var stream = new ErrorStream();
+            var readableAtTheError = new TaskCompletionSource<bool>();
+
+            using var subscription = stream.ToObservable(10).Subscribe(_ => { }, _ => readableAtTheError.SetResult(stream.CanRead));
+
+            Assert.False(await readableAtTheError.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        }
+
+        [Fact]
+        public async Task ToObservable_stops_reading_at_the_chunk_where_its_observer_unsubscribes()
+        {
+            var stream = new CountingStream(new byte[100]);
+            var subscribed = new TaskCompletionSource<IDisposable>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var disposed = new TaskCompletionSource();
+            stream.Disposed += () => disposed.TrySetResult();
+
+            // The observer holds the subscription before it uses it: Subscribe hands it over when it returns.
+            subscribed.SetResult(stream.ToObservable(10).Subscribe(_ => subscribed.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult().Dispose()));
+            await disposed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal(90, stream.Unread);
+        }
+
+        [Fact]
+        public async Task ToObservable_subscription_can_be_disposed_again_after_the_completion()
+        {
+            var stream = new MemoryStream(new byte[] { 1, 2, 3 });
+            var completed = new TaskCompletionSource();
+
+            var subscription = stream.ToObservable(1).Subscribe(_ => { }, completed.SetResult);
+            await completed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            subscription.Dispose();
+            subscription.Dispose();
+
+            Assert.False(stream.CanRead);
+        }
+
+        [Fact]
+        public async Task ToObservable_makes_an_error_of_a_buffer_size_it_cannot_use()
+        {
+            var stream = new MemoryStream(new byte[] { 1, 2, 3 });
+
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(async () => await stream.ToObservable(-1).ToList());
+
+            Assert.False(stream.CanRead);
+        }
+
+        private sealed class CountingStream : MemoryStream
+        {
+            public CountingStream(byte[] content) : base(content)
+            {
+            }
+
+            public event Action? Disposed;
+
+            public int Unread { get; private set; }
+
+            protected override void Dispose(bool disposing)
+            {
+                Unread = (int)(Length - Position);
+                base.Dispose(disposing);
+                Disposed?.Invoke();
+            }
+        }
+
         private class ErrorStream : MemoryStream
         {
-            public override Task<int> ReadAsync(byte[] buffer, int offset, int count, System.Threading.CancellationToken cancellationToken)
-            {
-                throw new Exception("Test exception");
-            }
-            // Add other overrides if needed...
+            public override int Read(byte[] buffer, int offset, int count) => throw new Exception("Test exception");
         }
 
         [Fact]

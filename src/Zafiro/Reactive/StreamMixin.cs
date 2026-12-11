@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Reactive.Concurrency;
 using System.Reactive.Linq;
+using System.Reactive.Subjects;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -60,26 +61,36 @@ int bufferSize = 1_048_576)
         scheduler ??= Scheduler.Default;
         chunkReadTimeout ??= TimeSpan.FromDays(1);
 
-        var readTimeout = Observable.Throw<byte[]>(new TimeoutException("Timeout reading from source."));
         var cancellation = Observable.Create<Result>(observer =>
             cancellationToken.Register(() => observer.OnError(new OperationCanceledException(cancellationToken))));
 
-        // Every early end is an OnError, which EndWithFailure turns into the last item.
+        // Every early end is an OnError, which EndWithFailure turns into the last item once the source is released.
+        // The read timeout and the cancellation arrive through TakeUntil, which hands the error on before it
+        // disposes the source, so that disposal is EndWithFailure's; Rx's Timeout would dispose the source first.
         // Defer keeps a token cancelled before the call from subscribing to the source and writing a chunk.
         return Observable.Defer(() =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                return source;
+
+                // True while the next chunk of the source is awaited.
+                var awaitingAChunk = new Subject<bool>();
+                var readTimeout = awaitingAChunk
+                    .StartWith(true)
+                    .Select(awaiting => awaiting ? Observable.Timer(chunkReadTimeout.Value, scheduler) : Observable.Never<long>())
+                    .Switch()
+                    .SelectMany(_ => Observable.Throw<Result>(new TimeoutException("Timeout reading from source.")));
+
+                return source
+                    .Do(_ => awaitingAChunk.OnNext(true), _ => awaitingAChunk.OnNext(false), () => awaitingAChunk.OnNext(false))
+                    .Select(chunk =>
+                    {
+                        var data = prepare(chunk);
+                        return Observable.FromAsync(ct => output.WriteAsync(data, 0, data.Length, ct), scheduler)
+                            .Select(_ => Result.Success());
+                    })
+                    .Concat()
+                    .TakeUntil(readTimeout.Merge(cancellation));
             })
-            .Timeout(chunkReadTimeout.Value, readTimeout, scheduler)
-            .Select(chunk =>
-            {
-                var data = prepare(chunk);
-                return Observable.FromAsync(ct => output.WriteAsync(data, 0, data.Length, ct), scheduler)
-                    .Select(_ => Result.Success());
-            })
-            .Concat()
-            .TakeUntil(cancellation)
             .EndWithFailure(error => Result.Failure(error.Message))
             .DefaultIfEmpty(Result.Success());
     }

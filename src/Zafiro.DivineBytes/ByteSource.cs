@@ -277,8 +277,9 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// subscription calls <paramref name="resourceFactory"/> once and disposes that resource when the
     /// subscription completes, fails or is disposed, so two subscriptions never share a resource. Creating the
     /// source does not call the factory. A failed <see cref="Result{T}"/> of the factory makes the subscription
-    /// fail with its error. Known gap: the resource is not disposed yet when the function that builds the source
-    /// from it throws or returns a failure, nor when the factory produces it after the subscription was disposed.
+    /// fail with its error. Known gap: the resource is not disposed yet on every path where the function that
+    /// builds the source from it throws or returns a failure, nor when the factory produces it after the
+    /// subscription was disposed.
     /// </remarks>
     /// <typeparam name="T">The type of the disposable resource.</typeparam>
     /// <param name="resourceFactory">Async factory that creates the disposable resource wrapped in a Result.</param>

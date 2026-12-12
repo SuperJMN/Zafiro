@@ -29,7 +29,7 @@ public class LocalFileTests
     {
         var content = Enumerable.Range(0, 10_000).Select(i => (byte)(i * 7)).ToArray();
 
-        var result = await File().SetContents(ByteSource.FromBytes(content, 1000), null).WaitAsync(Guard);
+        var result = await File().SetContents(ByteSource.FromBytes(content).Rechunk(1000)).WaitAsync(Guard);
 
         result.IsSuccess.Should().BeTrue();
         fileSystem.File.ReadAllBytes(Destination).Should().Equal(content);
@@ -42,7 +42,7 @@ public class LocalFileTests
         var file = File();
         var before = file.FileInfo.Length;
 
-        var result = await file.SetContents(ByteSource.FromBytes([1, 2, 3]), null).WaitAsync(Guard);
+        var result = await file.SetContents(ByteSource.FromBytes([1, 2, 3])).WaitAsync(Guard);
 
         result.IsSuccess.Should().BeTrue();
         before.Should().Be(Previous.Length);
@@ -52,9 +52,9 @@ public class LocalFileTests
     [Fact]
     public async Task A_source_that_fails_midway_keeps_the_previous_content_and_leaves_no_other_file()
     {
-        var failing = new ByteSource(Observable.Return(new byte[] { 1, 2, 3 }).Concat(Observable.Throw<byte[]>(new IOException("boom"))));
+        var failing = ByteSource.FromObservable(Observable.Return<ReadOnlyMemory<byte>>(new byte[] { 1, 2, 3 }).Concat(Observable.Throw<ReadOnlyMemory<byte>>(new IOException("boom"))));
 
-        var result = await File().SetContents(failing, null).WaitAsync(Guard);
+        var result = await File().SetContents(failing).WaitAsync(Guard);
 
         result.IsFailure.Should().BeTrue();
         result.Error.Should().Contain("boom");
@@ -66,15 +66,15 @@ public class LocalFileTests
     public async Task A_write_cancelled_midway_keeps_the_previous_content_and_leaves_no_other_file()
     {
         var waits = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var source = new ByteSource(Observable.Return(new byte[] { 1, 2, 3 })
-            .Concat(Observable.Create<byte[]>(_ =>
+        var source = ByteSource.FromObservable(Observable.Return<ReadOnlyMemory<byte>>(new byte[] { 1, 2, 3 })
+            .Concat(Observable.Create<ReadOnlyMemory<byte>>(_ =>
             {
                 waits.TrySetResult();
                 return Disposable.Empty;
             })));
         using var cancellation = new CancellationTokenSource();
 
-        var writing = File().SetContents(source, null, cancellation.Token);
+        var writing = File().SetContents(source, cancellation.Token);
         await waits.Task.WaitAsync(Guard);
         cancellation.Cancel();
         var result = await writing.WaitAsync(Guard);

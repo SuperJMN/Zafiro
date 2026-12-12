@@ -1,166 +1,194 @@
-using System.Reactive.Linq;
-using System.Reactive.Subjects;
-using System.Reactive.Threading.Tasks;
-using System.Security.Cryptography;
 using System.Text;
 
 namespace Zafiro.DivineBytes.Tests;
 
+/// <summary>The SHA-256 and the CRC-32 of a read, as terminals and as they pass through.</summary>
 public class HashTests
 {
-    private const uint HelloWorldCrc32 = 0x0D4A1185;
-    private static readonly byte[] HelloWorld = Encoding.UTF8.GetBytes("hello world");
+    private const string Text = "The quick brown fox jumps over the lazy dog";
+    private const string Sha256OfText = "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592";
+    private const uint Crc32OfText = 0x414FA339u;
+    private static readonly TimeSpan Guard = TimeSpan.FromSeconds(10);
 
-    public static TheoryData<Overload> Overloads => new()
-    {
-        new Overload("IObservable<byte[]>", bytes => bytes.Crc32(), bytes => bytes.Sha256()),
-        new Overload("IByteSource", bytes => ByteSource.FromByteObservable(bytes).Crc32(), bytes => ByteSource.FromByteObservable(bytes).Sha256()),
-    };
+    public static TheoryData<Named<(string Text, string Sha256)>> Sha256Vectors => new(
+    [
+        new Named<(string, string)>("empty", ("", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")),
+        new Named<(string, string)>("abc", ("abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")),
+        new Named<(string, string)>("the fox", (Text, Sha256OfText)),
+    ]);
 
-    [Theory]
-    [MemberData(nameof(Overloads))]
-    public async Task Crc32_gives_the_same_value_to_sequential_subscriptions(Overload overload)
-    {
-        var crc = overload.Crc32(Observable.Return(HelloWorld));
-
-        var first = await crc;
-        var second = await crc;
-
-        Assert.Equal(HelloWorldCrc32, first);
-        Assert.Equal(HelloWorldCrc32, second);
-    }
+    public static TheoryData<Named<(string Text, uint Crc32)>> Crc32Vectors => new(
+    [
+        new Named<(string, uint)>("empty", ("", 0u)),
+        new Named<(string, uint)>("the check string", ("123456789", 0xCBF43926u)),
+        new Named<(string, uint)>("the fox", (Text, Crc32OfText)),
+    ]);
 
     [Theory]
-    [MemberData(nameof(Overloads))]
-    public async Task Sha256_gives_the_same_value_to_sequential_subscriptions(Overload overload)
+    [MemberData(nameof(Sha256Vectors))]
+    public async Task Sha256_gives_the_known_hash_whatever_the_chunks(Named<(string Text, string Sha256)> vector)
     {
-        var sha = overload.Sha256(Observable.Return(HelloWorld));
+        var whole = await ByteSource.FromString(vector.Value.Text).Sha256();
+        var chunked = await ByteSource.FromString(vector.Value.Text).Rechunk(2).Sha256();
 
-        var first = await sha;
-        var second = await sha;
-
-        Assert.Equal(SHA256.HashData(HelloWorld), first);
-        Assert.Equal(SHA256.HashData(HelloWorld), second);
+        Assert.Equal(vector.Value.Sha256, Convert.ToHexString(whole.Value).ToLowerInvariant());
+        Assert.Equal(vector.Value.Sha256, Convert.ToHexString(chunked.Value).ToLowerInvariant());
     }
 
     [Theory]
-    [MemberData(nameof(Overloads))]
-    public async Task Crc32_gives_the_correct_value_to_overlapping_subscriptions(Overload overload)
+    [MemberData(nameof(Crc32Vectors))]
+    public async Task Crc32_gives_the_known_value_whatever_the_chunks(Named<(string Text, uint Crc32)> vector)
     {
-        var crc = overload.Crc32(AsyncChunks());
+        var whole = await ByteSource.FromString(vector.Value.Text).Crc32();
+        var chunked = await ByteSource.FromString(vector.Value.Text).Rechunk(2).Crc32();
 
-        var results = await Task.WhenAll(crc.ToTask(), crc.ToTask());
-
-        const uint expected = 0x900B2D93;
-        Assert.Equal([expected, expected], results);
+        Assert.Equal(vector.Value.Crc32, whole.Value);
+        Assert.Equal(vector.Value.Crc32, chunked.Value);
     }
 
-    [Theory]
-    [MemberData(nameof(Overloads))]
-    public async Task Sha256_gives_the_correct_value_to_overlapping_subscriptions(Overload overload)
+    [Fact]
+    public async Task Sha256_passing_through_yields_the_bytes_and_the_hash_of_the_terminal()
     {
-        var sha = overload.Sha256(AsyncChunks());
+        var source = ByteSource.FromString(Text).Rechunk(3);
 
-        var results = await Task.WhenAll(sha.ToTask(), sha.ToTask());
+        var passed = await Reads.All(source.Sha256(out var hash));
 
-        var expected = SHA256.HashData(AsyncChunksContent());
-        Assert.Equal([expected, expected], results);
+        Assert.Equal(Encoding.UTF8.GetBytes(Text), passed);
+        Assert.Equal((await source.Sha256()).Value, (await hash.WaitAsync(Guard)).Value);
     }
 
-    [Theory]
-    [MemberData(nameof(Overloads))]
-    public async Task Crc32_of_several_chunks_equals_crc32_of_one_chunk(Overload overload)
+    [Fact]
+    public async Task Crc32_passing_through_yields_the_bytes_and_the_value_of_the_terminal()
     {
-        var chunked = await overload.Crc32(Chunks(HelloWorld, 3));
-        var whole = await overload.Crc32(Observable.Return(HelloWorld));
+        var source = ByteSource.FromString(Text).Rechunk(3);
 
-        Assert.Equal(HelloWorldCrc32, chunked);
-        Assert.Equal(whole, chunked);
+        var passed = await Reads.All(source.Crc32(out var crc));
+
+        Assert.Equal(Encoding.UTF8.GetBytes(Text), passed);
+        Assert.Equal((await source.Crc32()).Value, (await crc.WaitAsync(Guard)).Value);
     }
 
-    [Theory]
-    [MemberData(nameof(Overloads))]
-    public async Task Sha256_of_several_chunks_equals_sha256_of_one_chunk(Overload overload)
+    [Fact]
+    public async Task Two_reads_give_the_same_hash()
     {
-        var chunked = await overload.Sha256(Chunks(HelloWorld, 3));
-        var whole = await overload.Sha256(Observable.Return(HelloWorld));
+        var probe = new Probe(Text);
+        var source = StreamSource(probe);
 
-        Assert.Equal(SHA256.HashData(HelloWorld), chunked);
-        Assert.Equal(whole, chunked);
+        var first = await source.Sha256();
+        var second = await source.Sha256();
+        var firstCrc = await source.Crc32();
+        var secondCrc = await source.Crc32();
+
+        Assert.Equal(first.Value, second.Value);
+        Assert.Equal(firstCrc.Value, secondCrc.Value);
+        Assert.Equal(4, probe.Opened);
     }
 
-    [Theory]
-    [MemberData(nameof(Overloads))]
-    public async Task Crc32_of_an_empty_source_is_zero(Overload overload)
+    [Fact]
+    public async Task A_read_abandoned_early_completes_the_pass_through_values_as_failures()
     {
-        var crc = await overload.Crc32(Observable.Empty<byte[]>());
+        var probe = new Probe(Text);
+        var source = StreamSource(probe).Sha256(out var hash).Crc32(out var crc);
 
-        Assert.Equal(0u, crc);
+        await Reads.FirstChunk(source);
+
+        Assert.True((await hash.WaitAsync(Guard)).IsFailure);
+        Assert.True((await crc.WaitAsync(Guard)).IsFailure);
+        Assert.Equal(1, probe.Released);
     }
 
-    [Theory]
-    [MemberData(nameof(Overloads))]
-    public async Task Sha256_of_an_empty_source_is_the_hash_of_the_empty_input(Overload overload)
+    [Fact]
+    public async Task A_read_that_fails_fails_the_terminals_and_the_pass_through_values_and_releases_the_source()
     {
-        var sha = await overload.Sha256(Observable.Empty<byte[]>());
+        var probe = new Probe(Text, failsAfterTheFirstChunk: true);
+        var source = StreamSource(probe);
 
-        Assert.Equal(SHA256.HashData([]), sha);
+        var sha = await source.Sha256();
+        var value = await source.Crc32();
+        await Reads.Failure(source.Sha256(out var hash).Crc32(out var crc));
+
+        Assert.Contains(Probe.Failure, sha.Error);
+        Assert.Contains(Probe.Failure, value.Error);
+        Assert.Contains(Probe.Failure, (await hash.WaitAsync(Guard)).Error);
+        Assert.Contains(Probe.Failure, (await crc.WaitAsync(Guard)).Error);
+        Assert.Equal(3, probe.Opened);
+        Assert.Equal(3, probe.Released);
     }
 
-    [Theory]
-    [MemberData(nameof(Overloads))]
-    public async Task Crc32_is_not_affected_by_a_cancelled_subscription(Overload overload)
+    [Fact]
+    public async Task The_sinks_hash_as_the_terminals_do()
     {
-        var chunks = new Subject<byte[]>();
-        var crc = overload.Crc32(chunks);
-        var cancelled = crc.Subscribe(_ => { });
-        chunks.OnNext([1, 2, 3]);
-        cancelled.Dispose();
+        var source = ByteSource.FromString(Text).Rechunk(5);
 
-        var result = crc.ToTask();
-        chunks.OnNext(HelloWorld);
-        chunks.OnCompleted();
+        var both = await source.Run(Sink.Sha256.Zip(Sink.Crc32));
 
-        Assert.Equal(HelloWorldCrc32, await result);
+        Assert.Equal((await source.Sha256()).Value, both.Value.Item1);
+        Assert.Equal((await source.Crc32()).Value, both.Value.Item2);
     }
 
-    [Theory]
-    [MemberData(nameof(Overloads))]
-    public async Task Sha256_is_not_affected_by_a_cancelled_subscription(Overload overload)
+    [Fact]
+    public async Task Overlapping_reads_give_the_hash_of_their_source()
     {
-        var chunks = new Subject<byte[]>();
-        var sha = overload.Sha256(chunks);
-        var cancelled = sha.Subscribe(_ => { });
-        chunks.OnNext([1, 2, 3]);
-        cancelled.Dispose();
+        var halves = new HalvesWithAGate(reads: 4);
 
-        var result = sha.ToTask();
-        chunks.OnNext(HelloWorld);
-        chunks.OnCompleted();
+        var hashes = new[] { halves.Source.Sha256(), halves.Source.Sha256() };
+        var values = new[] { halves.Source.Crc32(), halves.Source.Crc32() };
+        await halves.AllWait.WaitAsync(Guard);
+        halves.Open();
 
-        Assert.Equal(SHA256.HashData(HelloWorld), await result);
+        Assert.All(await Task.WhenAll(hashes).WaitAsync(Guard), hash => Assert.Equal(Sha256OfText, Convert.ToHexString(hash.Value).ToLowerInvariant()));
+        Assert.All(await Task.WhenAll(values).WaitAsync(Guard), crc => Assert.Equal(Crc32OfText, crc.Value));
     }
 
-    private static IObservable<byte[]> AsyncChunks()
+    [Fact]
+    public async Task A_cancelled_read_leaves_the_hash_of_an_overlapping_read_as_it_is()
     {
-        return Observable.Interval(TimeSpan.FromMilliseconds(1)).Take(20).Select(_ => new byte[] { 1, 2, 3 });
+        var halves = new HalvesWithAGate(reads: 4);
+        using var cancellation = new CancellationTokenSource();
+
+        var cancelledHash = halves.Source.Sha256(cancellation.Token);
+        var cancelledCrc = halves.Source.Crc32(cancellation.Token);
+        var hash = halves.Source.Sha256();
+        var crc = halves.Source.Crc32();
+        await halves.AllWait.WaitAsync(Guard);
+        cancellation.Cancel();
+        halves.Open();
+
+        Assert.True((await cancelledHash.WaitAsync(Guard)).IsFailure);
+        Assert.True((await cancelledCrc.WaitAsync(Guard)).IsFailure);
+        Assert.Equal(Sha256OfText, Convert.ToHexString((await hash.WaitAsync(Guard)).Value).ToLowerInvariant());
+        Assert.Equal(Crc32OfText, (await crc.WaitAsync(Guard)).Value);
     }
 
-    private static byte[] AsyncChunksContent()
-    {
-        return Enumerable.Repeat(new byte[] { 1, 2, 3 }, 20).SelectMany(chunk => chunk).ToArray();
-    }
+    private static IByteSource StreamSource(Probe probe) => ByteSource.FromStreamFactory(probe.OpenStream, chunkSize: Probe.ChunkSize);
 
-    private static IObservable<byte[]> Chunks(byte[] bytes, int size)
+    /// <summary>
+    /// A source of <see cref="Text"/> in two halves, whose every read waits between them, whatever its token says,
+    /// until the test opens the gate; <see cref="AllWait"/> ends once <c>reads</c> reads wait there.
+    /// </summary>
+    private sealed class HalvesWithAGate(int reads)
     {
-        return bytes.Chunk(size).ToObservable();
-    }
+        private readonly TaskCompletionSource gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource allWait = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int waiting;
 
-    public record Overload(
-        string Name,
-        Func<IObservable<byte[]>, IObservable<uint>> Crc32,
-        Func<IObservable<byte[]>, IObservable<byte[]>> Sha256)
-    {
-        public override string ToString() => Name;
+        public IByteSource Source => ByteSource.FromChunks(_ => Halves());
+
+        public Task AllWait => allWait.Task;
+
+        public void Open() => gate.TrySetResult();
+
+        private async IAsyncEnumerable<ReadOnlyMemory<byte>> Halves()
+        {
+            var bytes = Encoding.UTF8.GetBytes(Text);
+            yield return bytes[..20];
+            if (Interlocked.Increment(ref waiting) == reads)
+            {
+                allWait.TrySetResult();
+            }
+
+            await gate.Task;
+            yield return bytes[20..];
+        }
     }
 }

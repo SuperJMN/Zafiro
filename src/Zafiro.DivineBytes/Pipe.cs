@@ -54,7 +54,7 @@ public sealed partial class Pipe
     {
         ArgumentNullException.ThrowIfNull(encoder);
 
-        return new Pipe(source => new Pull.ChunkSource(cancellationToken => Encoded(source, encoder, cancellationToken), Maybe<long>.None));
+        return new Pipe(source => new ChunkSource(cancellationToken => Encoded(source, encoder, cancellationToken), Maybe<long>.None));
     }
 
     /// <summary>The pipe that applies this one and then <paramref name="next"/>.</summary>
@@ -76,7 +76,7 @@ public sealed partial class Pipe
     {
         ArgumentNullException.ThrowIfNull(sink);
 
-        return new Pull.ReaderSink<T>((source, cancellationToken) => apply(source).Run(sink, cancellationToken));
+        return new ReaderSink<T>((source, cancellationToken) => apply(source).Run(sink, cancellationToken));
     }
 
     internal IByteSource Apply(IByteSource source) => apply(source);

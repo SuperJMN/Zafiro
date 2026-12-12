@@ -12,15 +12,14 @@ dotnet add package Zafiro
 
 Targets `net8.0`. Dependencies: CSharpFunctionalExtensions, System.Reactive,
 DynamicData, Microsoft.Extensions.Http and .Logging, Serilog, NodaTime,
-MoreLINQ, System.IO.Abstractions, System.IO.Pipelines and
-Microsoft.Reactive.Testing. No UI framework, no ReactiveUI.
+MoreLINQ and System.IO.Abstractions. No UI framework, no ReactiveUI.
 
 ## Map
 
 | Namespace | What is in it |
 | --- | --- |
 | `Zafiro.CSharpFunctionalExtensions` | `Combine` for sequences of `Task<Result>`, `Map`, `Bind` and `SelectMany` over `IObservable<Result<T>>`, `Successes()`, `Failures()`, `Values()` for `Maybe`, `ToMaybe`, `AsMaybe`, `MapEach`. |
-| `Zafiro.Reactive` | Rx operators: `ToSignal`, `ReplayLastActive`, boolean helpers (`Not`, `And`, `Trues`, `Falses`), null helpers (`NotNull`, `Null`), `Stream` ⇄ `IObservable<byte[]>` (`ToObservable`, `WriteTo`). |
+| `Zafiro.Reactive` | Rx operators: `ToSignal`, `ReplayLastActive`, boolean helpers (`Not`, `And`, `Trues`, `Falses`), null helpers (`NotNull`, `Null`). Bytes are not here: see [`Zafiro.DivineBytes`](https://github.com/SuperJMN/Zafiro/blob/master/src/Zafiro.DivineBytes/README.md). |
 | `Zafiro.Settings` | `JsonSettings<T>`: typed settings in a JSON file, with `Get`, `Update`, `Reload` and an `IObservable<T> Changes`. `AddSettings<T>` registers it in Microsoft DI. |
 | `Zafiro.ProgressReporting` | The progress model: `Progress` records `Proportional`, `Absolute`, `NotStarted`, `Completed`, `Unknown`. |
 | `Zafiro.Commands` | `Command`: runs an operating-system process and returns its output as `Task<Result<string>>`. Not an MVVM command (those are in `Zafiro.UI`). |
@@ -28,7 +27,6 @@ Microsoft.Reactive.Testing. No UI framework, no ReactiveUI.
 | `Zafiro.Intervals` | `Interval<T>`, overlaps, intersections and simplification; NodaTime bridges. |
 | `Zafiro.Tables`, `Zafiro.DataAnalysis` | Labelled 2D tables, single-linkage clustering, heatmaps with dendrograms and force-directed graphs. |
 | `Zafiro.Mixins` | Everyday extensions on enumerables, strings, dictionaries, tasks and reflection (`JoinWith`, `Flatten`, `AddOrReplace`…). |
-| `Zafiro.Testing` | Builders for Rx `TestScheduler` notifications. |
 
 ## Results and observables
 
@@ -97,22 +95,19 @@ Result<string> output = await new Command(Maybe<Serilog.ILogger>.None).Execute("
 ## What to expect
 
 - **Maintained and tested:** the `Result`/observable helpers, `Combine`,
-  `Stream` ⇄ observable conversion, `Settings`, `Trees`, `Intervals`, `Tables`
-  and clustering.
-- **Kept for compatibility, likely to go in a future major:** `Zafiro.Actions`
-  and `Zafiro.Works` (two older progress and execution models, superseded by
-  `Zafiro.ProgressReporting` and the jobs in `Zafiro.UI`), `Zafiro.Values`,
-  `Zafiro.TopologicalSorting` and several small root-level types. They have no
-  tests and no known consumers.
+  `Settings`, `Trees`, `Intervals`, `Tables` and clustering.
+- **Removed in this major:** `Zafiro.Actions`, `Zafiro.Works`, `Zafiro.Values`,
+  `Zafiro.TopologicalSorting`, `Zafiro.Testing` and several small root-level
+  types that had no consumer, and the byte helpers of `Zafiro.Reactive`
+  (the stream readers, the asynchronous `Using`, `WriteTo` and `ToStream` over
+  observables of bytes), which `Zafiro.DivineBytes` replaces. Progress is
+  `Zafiro.ProgressReporting` and the jobs in `Zafiro.UI`.
 - **Name collisions.** `Not`, `ToSignal` and a few others exist in more than
-  one Zafiro namespace, and there are several types called `Progress` and two
-  called `CompositeAction`. Import only the namespaces you need.
+  one Zafiro namespace. Import only the namespaces you need.
 - **Query syntax over `IObservable<Result<T>>`.** `from x in a from y in b
   select …` uses Zafiro's `SelectMany`, but when the `select` expression would
   also compile against plain Rx (with `x` and `y` as `Result`s, as in string
   interpolation), C# reports an ambiguous call. Use `Map` and `Bind` then.
-- **Single-use streams.** `ReactiveData.ToObservable(Stream)` reads and then
-  disposes that one stream; pass a `Func<Stream>` to get an observable that can
-  be subscribed to again.
-- **Test helpers in the package.** `Zafiro.Testing` ships here, which is why
-  `Microsoft.Reactive.Testing` is a dependency.
+- **No test helpers in the package.** `Microsoft.Reactive.Testing` is no
+  longer a dependency: a test project that uses `TestScheduler` references it
+  itself.

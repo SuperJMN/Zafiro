@@ -17,14 +17,14 @@ merge), see [AgentWorkflow.md](AgentWorkflow.md).
 | `src/<Package>/` | One folder per NuGet package. Each has a `README.md` that ships as its NuGet readme. |
 | `test/<Package>.Tests/` | xUnit + FluentAssertions tests for that package. |
 | `samples/Zafiro.UI/` | An old Avalonia sample of `Zafiro.UI` jobs. It is not in `Zafiro.sln` and is out of date (it predates central package versions and the current progress types); [Zafiro.Avalonia](https://github.com/SuperJMN/Zafiro.Avalonia) has the maintained samples. |
-| `benchmarks/` | BenchmarkDotNet benchmarks. `Zafiro.DivineBytes.Benchmarks` (`PullVsRx`, line 10 of #176) is in `Zafiro.sln`: the gate only builds it, it is not packed, and it runs with `dotnet run -c Release --project benchmarks/Zafiro.DivineBytes.Benchmarks -- --filter '*PullVsRx*'`. `Zafiro.Reactive.Benchmarks` is not in `Zafiro.sln`. |
+| `benchmarks/` | BenchmarkDotNet benchmarks. `Zafiro.DivineBytes.Benchmarks` (`PullVsRx`, line 10 of #176: the pull core, compared with the Rx baseline recorded in #176) is in `Zafiro.sln`: the gate only builds it, it is not packed, and it runs with `dotnet run -c Release --project benchmarks/Zafiro.DivineBytes.Benchmarks -- --filter '*PullVsRx*'`. |
 | `Zafiro.sln` | Every package and test project that is built, tested and released, and the benchmarks that are only built. |
 | `Directory.Packages.props` | Central package versions: a `PackageReference` never carries a version. |
 | `Directory.Build.props`, `src/Common.props` | Build settings and the NuGet metadata shared by every package (license, icon, repository, readme). |
 | `deployer.yaml`, `GitVersion.yml` | Release configuration. |
 
-Projects under `src/` that are not in `Zafiro.sln` (`Zafiro.FileSystem.Sftp`,
-`XPath`, `XPathMapper`) are neither built nor released.
+Projects under `src/` that are not in `Zafiro.sln` (`XPath`, `XPathMapper`)
+are neither built nor released.
 
 ## Build and test
 

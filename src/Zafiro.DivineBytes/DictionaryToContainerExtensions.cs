@@ -32,21 +32,6 @@ public static class DictionaryToContainerExtensions
         return Result.Success(new RootContainer(root.Resources(), root.Subcontainers()));
     }
 
-    /// <summary>
-    /// Builds a directory tree as <see cref="ToDirectoryTree(IEnumerable{KeyValuePair{string, IByteSource}})"/> does
-    /// and names its root. It fails when <paramref name="rootName"/> is not a name a <see cref="Container"/> accepts.
-    /// </summary>
-    [Obsolete("Use ToDirectoryTree().Map(root => root.WithName(rootName)).")]
-    public static Result<Container> ToDirectoryTree(this IEnumerable<KeyValuePair<string, IByteSource>> pathContents, string rootName)
-    {
-        if (!Container.IsValidName(rootName))
-        {
-            return Result.Failure<Container>($"The root name '{rootName}' is not a container's name");
-        }
-
-        return pathContents.ToDirectoryTree().Map(root => root.WithName(rootName));
-    }
-
     private sealed class DirectoryNode
     {
         private readonly Dictionary<string, Entry> entries = new(StringComparer.Ordinal);

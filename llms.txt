@@ -5,12 +5,12 @@
 Rules of thumb when writing code that uses Zafiro:
 
 - Return and compose `Result`/`Maybe` (`Map`, `Bind`, `Tap`, `Ensure`, Zafiro's `Combine`) instead of throwing or catching exceptions.
-- For bytes use `IByteSource` from `Zafiro.DivineBytes`: create with `ByteSource.FromString/FromBytes/FromStreamFactory/FromAsyncStreamFactory`, consume with `ReadAll`, `ReadAllText`, `WriteTo(path or stream, cancellationToken: ct)` (pass the token by name), `ToResultSequence`, `Crc32`, `Sha256`.
+- For bytes use `IByteSource` from `Zafiro.DivineBytes`: create with `ByteSource.FromString/FromBytes/FromStreamFactory/FromAsyncStreamFactory`, compose with `Take`, `Skip`, `Concat`, `Compressed` and the other byte operators, and consume with `ReadAll`, `ReadAllText`, `WriteTo(path or stream, ct)`, `Crc32`, `Sha256`, which return a `Task<Result<...>>`. It is not an observable: `ToObservable()` and `ByteSource.FromObservable` are the Rx edges.
 - `Zafiro.DivineBytes.Path` clashes with `System.IO.Path`: add `using Path = Zafiro.DivineBytes.Path;`.
 - For file systems code against `IMutableFileSystem`, `IMutableDirectory`, `IMutableFile` (`Zafiro.FileSystem.Mutable`); `IZafiroFileSystem` in `Zafiro.FileSystem.Core` is legacy.
 - `Zafiro.Commands.Command` runs OS processes; MVVM commands are `StoppableCommand` and `EnhancedCommand` in `Zafiro.UI.Commands`.
 - All packages share one version; every merge to master is a release and breaking changes bump the major. Pin versions.
-- `Zafiro.FileSystem.Sftp`, `XPath` and `XPathMapper` under `src/` are not built or published.
+- `XPath` and `XPathMapper` under `src/` are not built or published.
 
 ## Packages
 
@@ -30,7 +30,6 @@ Rules of thumb when writing code that uses Zafiro:
 
 ## Optional
 
-- [Zafiro.FileSystem.Dynamic](https://github.com/SuperJMN/Zafiro/blob/master/src/Zafiro.FileSystem.Dynamic/README.md): DynamicData-based directory contracts, interfaces only.
 - [Zafiro.FileSystem.Core](https://github.com/SuperJMN/Zafiro/blob/master/src/Zafiro.FileSystem/README.md): legacy path-based file-system API.
 - [Zafiro.FileSystem.SeaweedFS.Filer.Client](https://github.com/SuperJMN/Zafiro/blob/master/src/Zafiro.FilesSystem.SeaweedFS.Filer.Client/README.md): Refit client for the SeaweedFS Filer HTTP API.
 - [Zafiro.Avalonia](https://github.com/SuperJMN/Zafiro.Avalonia): Avalonia controls and views built on Zafiro.UI.

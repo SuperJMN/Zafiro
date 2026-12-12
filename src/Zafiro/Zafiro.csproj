@@ -19,12 +19,10 @@
         <PackageReference Include="JetBrains.Annotations" />
         <PackageReference Include="Microsoft.Extensions.Http" />
         <PackageReference Include="Microsoft.Extensions.Logging" />
-        <PackageReference Include="Microsoft.Reactive.Testing" />
         <PackageReference Include="morelinq" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="Serilog" />
         <PackageReference Include="System.IO.Abstractions" />
-        <PackageReference Include="System.IO.Pipelines" />
         <PackageReference Include="System.Reactive" />
     </ItemGroup>
     

@@ -1,168 +1,130 @@
-using System.Reactive.Linq;
-using System.Reactive.Threading.Tasks;
+using System.Runtime.CompilerServices;
 using System.Text;
 using CSharpFunctionalExtensions;
-using Zafiro.CSharpFunctionalExtensions;
 
 namespace Zafiro.DivineBytes.Tests;
 
+/// <summary>
+/// <c>ReadAll</c> gives the bytes a read yields, whatever the source says of its length, and <c>ReadAllText</c>
+/// decodes them.
+/// </summary>
 public class ReadAllTests
 {
-    [Fact]
-    public async Task ReadAll_succeeds_with_valid_source()
+    private const string Text = "The quick brown fox jumps over the lazy dog";
+    private static readonly TimeSpan Guard = TimeSpan.FromSeconds(10);
+    private static readonly byte[] Content = Encoding.UTF8.GetBytes(Text);
+
+    public static TheoryData<Named<IByteSource>> Sources => new(
+    [
+        new Named<IByteSource>("a right length", Stated(Content.Length)),
+        new Named<IByteSource>("no length", Stated(Maybe<long>.None)),
+        new Named<IByteSource>("a length one too large", Stated(Content.Length + 1)),
+        new Named<IByteSource>("a length one too small", Stated(Content.Length - 1)),
+        new Named<IByteSource>("a length of zero", Stated(0)),
+        new Named<IByteSource>("many chunks of one byte", ByteSource.FromChunks(_ => OneByteAtATime(Content))),
+    ]);
+
+    [Theory]
+    [MemberData(nameof(Sources))]
+    public async Task Gives_the_bytes_the_read_yields(Named<IByteSource> source)
     {
-        // Arrange
-        var data = Enumerable.Range(0, 10_000).Select(i => (byte)(i % 256)).ToArray();
-        var source = ByteSource.FromBytes(data, bufferSize: 1024);
+        var result = await source.Value.ReadAll().WaitAsync(Guard);
 
-        // Act
-        var result = await source.ReadAll();
-
-        // Assert
-        Assert.True(result.IsSuccess);
-        Assert.Equal(data, result.Value);
+        Assert.Equal(Content, result.Value);
     }
 
     [Fact]
-    public async Task ReadAll_captures_errors_as_failure()
+    public async Task Gives_no_bytes_for_an_empty_source()
     {
-        // Arrange
-        var source = new ByteSource(Observable.Throw<byte[]>(new InvalidOperationException("Test error")));
+        var result = await ByteSource.Empty.ReadAll().WaitAsync(Guard);
 
-        // Act
-        var result = await source.ReadAll();
-
-        // Assert
-        Assert.True(result.IsFailure);
-        Assert.Contains("Test error", result.Error);
-    }
-
-    [Fact]
-    public async Task ReadAll_handles_empty_source()
-    {
-        // Arrange
-        var empty = Array.Empty<byte>();
-        var source = ByteSource.FromBytes(empty);
-
-        // Act
-        var result = await source.ReadAll();
-
-        // Assert
-        Assert.True(result.IsSuccess);
         Assert.Empty(result.Value);
     }
 
     [Fact]
-    public async Task ReadAllText_succeeds_with_utf8()
+    public async Task A_failing_source_is_the_failure_once_it_is_released()
     {
-        // Arrange
-        var text = "Hello, World! 你好 🌍";
-        var source = ByteSource.FromString(text, Encoding.UTF8);
+        var probe = new Probe(Text, failsAfterTheFirstChunk: true);
 
-        // Act
-        var result = await source.ReadAllText(Encoding.UTF8);
+        var result = await ByteSource.FromStreamFactory(probe.OpenStream, chunkSize: Probe.ChunkSize).ReadAll().WaitAsync(Guard);
 
-        // Assert
-        Assert.True(result.IsSuccess);
+        Assert.Contains(Probe.Failure, result.Error);
+        Assert.Equal(1, probe.Released);
+    }
+
+    [Fact]
+    public async Task Each_read_gives_its_own_array()
+    {
+        var source = ByteSource.FromBytes(Content);
+
+        var first = (await source.ReadAll().WaitAsync(Guard)).Value;
+        var second = (await source.ReadAll().WaitAsync(Guard)).Value;
+        first[0] = 0;
+
+        Assert.Equal(Content, second);
+    }
+
+    [Fact]
+    public async Task Sink_ToArray_gives_the_bytes_of_a_read_fed_through_a_pipe_under_a_zip_and_a_tee()
+    {
+        var source = Stated(Content.Length);
+
+        var zipped = await source.Run(Pipe.Identity.Into(Sink.ToArray).Zip(Sink.ToArray)).WaitAsync(Guard);
+        var teed = source.Tee(Pipe.Identity.Into(Sink.ToArray), out var tee);
+        await teed.ReadAll().WaitAsync(Guard);
+
+        Assert.Equal(Content, zipped.Value.Item1);
+        Assert.Equal(Content, zipped.Value.Item2);
+        Assert.Equal(Content, (await tee.WaitAsync(Guard)).Value);
+    }
+
+    [Fact]
+    public async Task ReadAllText_decodes_with_the_given_encoding()
+    {
+        const string text = "Pingüino: 𝄞";
+
+        var result = await ByteSource.FromBytes(Encoding.Unicode.GetBytes(text)).ReadAllText(Encoding.Unicode).WaitAsync(Guard);
+
         Assert.Equal(text, result.Value);
     }
 
     [Fact]
-    public async Task ReadAllText_uses_utf8_by_default()
+    public async Task ReadAllText_decodes_UTF8_by_default()
     {
-        // Arrange
-        var text = "Default encoding test";
-        var source = ByteSource.FromString(text);
+        const string text = "Pingüino: 𝄞";
 
-        // Act
-        var result = await source.ReadAllText();
+        var result = await ByteSource.FromBytes(Encoding.UTF8.GetBytes(text)).ReadAllText().WaitAsync(Guard);
 
-        // Assert
-        Assert.True(result.IsSuccess);
         Assert.Equal(text, result.Value);
     }
 
     [Fact]
-    public async Task ReadAllText_captures_errors_as_failure()
+    public async Task ReadAllText_of_a_failing_source_is_the_failure()
     {
-        // Arrange
-        var source = new ByteSource(Observable.Throw<byte[]>(new IOException("Network failure")));
+        var result = await ByteSource.Failed("boom").ReadAllText().WaitAsync(Guard);
 
-        // Act
-        var result = await source.ReadAllText();
-
-        // Assert
-        Assert.True(result.IsFailure);
-        Assert.Contains("Network failure", result.Error);
+        Assert.Equal("boom", result.Error);
     }
 
-    [Fact]
-    public async Task ToResultSequence_emits_successes_for_valid_chunks()
+    /// <summary>The content in chunks of 4 bytes, with a stated length that nothing checks.</summary>
+    private static IByteSource Stated(Maybe<long> length) => new Unchecked(length);
+
+    private static IByteSource Stated(long length) => Stated(Maybe.From(length));
+
+    /// <summary>A source written by hand, as a consumer may write one: no factory of the library checks its length.</summary>
+    private sealed class Unchecked(Maybe<long> length) : IByteSource
     {
-        // Arrange
-        var data = Enumerable.Range(0, 5000).Select(i => (byte)(i % 256)).ToArray();
-        var source = ByteSource.FromBytes(data, bufferSize: 1024);
+        public IAsyncEnumerable<ReadOnlyMemory<byte>> Chunks => OneByteAtATime(Content, 4);
 
-        // Act
-        var results = await source.ToResultSequence().ToList().ToTask();
-
-        // Assert
-        Assert.All(results, r => Assert.True(r.IsSuccess));
-        var allBytes = results.Successes().SelectMany(chunk => chunk).ToArray();
-        Assert.Equal(data, allBytes);
+        public Maybe<long> Length => length;
     }
 
-    [Fact]
-    public async Task ToResultSequence_emits_failure_on_error()
+    private static async IAsyncEnumerable<ReadOnlyMemory<byte>> OneByteAtATime(byte[] content, int size = 1)
     {
-        // Arrange
-        var source = new ByteSource(Observable.Throw<byte[]>(new TimeoutException("Request timed out")));
-
-        // Act
-        var results = await source.ToResultSequence().ToList().ToTask();
-
-        // Assert
-        Assert.Single(results);
-        Assert.True(results[0].IsFailure);
-        Assert.Contains("Request timed out", results[0].Error);
-    }
-
-    [Fact]
-    public async Task ToResultSequence_completes_without_OnError()
-    {
-        // Arrange
-        var data = new byte[] { 1, 2, 3 };
-        var source = ByteSource.FromBytes(data);
-
-        // Act & Assert (no exception should be thrown)
-        var completed = false;
-        await source.ToResultSequence().Do(_ => { }, () => completed = true).ToTask();
-        Assert.True(completed);
-    }
-
-    [Fact]
-    public async Task ToResultSequence_allows_functional_error_handling()
-    {
-        // Arrange
-        var validChunk = new byte[] { 1, 2, 3 };
-        var observable = Observable.Return(validChunk)
-            .Concat(Observable.Throw<byte[]>(new Exception("Simulated error")));
-        var source = new ByteSource(observable);
-
-        // Act
-        var successCount = 0;
-        var failureCount = 0;
-
-        await source.ToResultSequence()
-            .Do(result =>
-            {
-                if (result.IsSuccess) successCount++;
-                if (result.IsFailure) failureCount++;
-            })
-            .ToTask();
-
-        // Assert
-        Assert.Equal(1, successCount);
-        Assert.Equal(1, failureCount);
+        for (var offset = 0; offset < content.Length; offset += size)
+        {
+            await Task.Yield();
+            yield return content.AsMemory(offset, Math.Min(size, content.Length - offset));
+        }
     }
 }

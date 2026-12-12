@@ -32,7 +32,6 @@ author's applications. It is not tied to any UI framework.
 | [`Zafiro.FileSystem.Mutable`](src/Zafiro.FileSystem.Mutable/README.md) | The file-system contract: `IMutableFileSystem`, `IMutableDirectory`, `IMutableFile`, with change notifications. | Stable API, no tests yet |
 | [`Zafiro.FileSystem.Local`](src/Zafiro.FileSystem.Local/README.md) | `IMutableFileSystem` over the local disk (Linux and Windows). | In use, no tests yet |
 | [`Zafiro.FileSystem.SeaweedFS`](src/Zafiro.FileSystem.SeaweedFS/README.md) | `IMutableFileSystem` over a [SeaweedFS](https://github.com/seaweedfs/seaweedfs) Filer, plus its HTTP client (`Zafiro.FileSystem.SeaweedFS.Filer.Client`). | Experimental |
-| [`Zafiro.FileSystem.Dynamic`](src/Zafiro.FileSystem.Dynamic/README.md) | Interfaces for directories exposed as DynamicData change sets. | Experimental, no implementation yet |
 | [`Zafiro.FileSystem.Core`](src/Zafiro.FileSystem/README.md) | The original path-based file-system API (`IZafiroFileSystem`) and file comparers. A dependency of the others. | Legacy: prefer `Mutable` |
 
 Every package targets `net8.0` and is MIT licensed.
@@ -78,13 +77,12 @@ More examples live in each package's README, linked in the table above.
   changes bump the major version, which is why the major is high and moves
   often. Pin a version and read the commit log before jumping majors.
 - **Opinionated.** Zafiro is the toolbox of one author and their applications.
-  The APIs those applications use are maintained and tested; corners of the
-  core package that nobody uses any more (see the [`Zafiro` README](src/Zafiro/README.md#what-to-expect))
-  may be removed in a future major.
+  The APIs those applications use are maintained and tested; what none of
+  them uses is removed in a major (see the [`Zafiro` README](src/Zafiro/README.md#what-to-expect)).
 - **What is not shipped.** Folders under `src/` that are not in `Zafiro.sln`
-  (`Zafiro.FileSystem.Sftp`, `XPath`, `XPathMapper`) are not built, tested or
-  published. The `Zafiro.FileSystem.Sftp` package on NuGet (5.x) is
-  unmaintained.
+  (`XPath`, `XPathMapper`) are not built, tested or published. The
+  `Zafiro.FileSystem.Sftp` and `Zafiro.FileSystem.Dynamic` packages on NuGet
+  are no longer published: their code was removed.
 
 ## For AI coding agents
 
@@ -96,8 +94,8 @@ the short version:
 - Work with `Result`/`Maybe`, not exceptions: compose with `Map`, `Bind`,
   `Tap`, `Ensure` and Zafiro's `Combine` instead of `try`/`catch`.
 - For bytes, use `IByteSource` and its `ReadAll`/`ReadAllText`/`WriteTo`
-  extensions (namespace `Zafiro.DivineBytes`). `WriteTo`'s cancellation token
-  is its fourth parameter: pass it by name (`cancellationToken: ct`).
+  extensions (namespace `Zafiro.DivineBytes`), which take the cancellation
+  token as their last parameter.
 - `Zafiro.DivineBytes.Path` clashes with `System.IO.Path`; alias it
   (`using Path = Zafiro.DivineBytes.Path;`).
 - For file systems, code against `IMutableFileSystem` / `IMutableDirectory` /

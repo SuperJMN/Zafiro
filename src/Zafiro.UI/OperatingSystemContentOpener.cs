@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
-using Zafiro.Reactive;
+using Zafiro.DivineBytes;
+using Path = System.IO.Path;
 using Process = System.Diagnostics.Process;
 
 #if ANDROID
@@ -13,7 +14,7 @@ namespace Zafiro.UI;
 
 public class OperatingSystemContentOpener : IContentOpener
 {
-    public Task<Result> Open(IObservable<byte> contents, string name)
+    public Task<Result> Open(IByteSource contents, string name)
     {
         return Result.Try(async () =>
         {

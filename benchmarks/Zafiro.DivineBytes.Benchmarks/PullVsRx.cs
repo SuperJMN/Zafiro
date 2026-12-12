@@ -1,131 +1,100 @@
 using BenchmarkDotNet.Attributes;
-using BenchmarkDotNet.Configs;
 using CSharpFunctionalExtensions;
 
 namespace Zafiro.DivineBytes.Benchmarks;
 
 /// <summary>
-/// Line 10 of the done condition of #176: the five scenarios over the Rx core and over the pull core. Each scenario is
-/// a category whose Rx benchmark is the baseline, so <c>Ratio</c> is the pull mean over the Rx one (at most 1.10) and
-/// <c>Alloc Ratio</c> the pull allocation over the Rx one (at most 1.00).
+/// Line 10 of the done condition of #176: its five scenarios over the pull core. The Rx core they were measured
+/// against left at the cut (#185), so each mean and allocation is compared with the Rx baseline that the state
+/// comment of #176 records: a mean at most 10% above it and no more allocated bytes.
 /// </summary>
 /// <remarks>
 /// A benchmark is one read of a source built in the setup of its scenario, which reads it once and throws unless it
-/// gives the expected bytes. The halves are called by type name, never imported: <see cref="RxCore"/> here and
-/// <see cref="Pull.Benchmarks.PullCore"/> under <c>Zafiro.DivineBytes.Pull</c> (section 9 of
-/// <c>docs/DivineBytes-pull-core.md</c>). The content is the pattern of <c>ReadAllAllocationTests</c>.
+/// gives the expected bytes. Every source has its default chunk size. The content is the pattern of
+/// <c>ReadAllAllocationTests</c>.
 /// </remarks>
 [MemoryDiagnoser]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
-[CategoriesColumn]
 public class PullVsRx
 {
-    private const string WriteToScenario = "WriteTo 256 MiB to Stream.Null";
-    private const string CompressedSha256Scenario = "Compressed().Sha256() over 64 MiB";
-    private const string ReadAllScenario = "ReadAll of 50 MB";
-    private const string ConcatScenario = "Concat of 1000 sources of 4 KiB";
-    private const string TakeScenario = "Take 16 bytes of a 64 MiB file";
     private const int HeadSize = 16;
 
     private byte[] content = [];
     private string file = "";
-    private IByteSource rx = null!;
-    private IByteSource pull = null!;
+    private IByteSource source = null!;
 
-    [GlobalSetup(Targets = new[] { nameof(WriteTo_Rx), nameof(WriteTo_Pull) })]
+    [GlobalSetup(Target = nameof(WriteTo))]
     public async Task SetUpWriteTo()
     {
         content = Content(256 * 1024 * 1024);
-        rx = RxCore.FromBytes(content);
-        pull = Pull.Benchmarks.PullCore.FromBytes(content);
+        source = ByteSource.FromBytes(content);
 
-        Expect(await Written(rx, RxCore.WriteTo), content);
-        Expect(await Written(pull, Pull.Benchmarks.PullCore.WriteTo), content);
+        Expect(await Written(source), content);
     }
 
-    [Benchmark(Baseline = true), BenchmarkCategory(WriteToScenario)]
-    public Task<Result> WriteTo_Rx() => RxCore.WriteTo(rx, Stream.Null);
+    /// <summary><c>WriteTo</c> of 256 MiB to <see cref="Stream.Null"/>.</summary>
+    [Benchmark]
+    public Task<Result> WriteTo() => source.WriteTo(Stream.Null);
 
-    [Benchmark, BenchmarkCategory(WriteToScenario)]
-    public Task<Result> WriteTo_Pull() => Pull.Benchmarks.PullCore.WriteTo(pull, Stream.Null);
-
-    [GlobalSetup(Targets = new[] { nameof(CompressedSha256_Rx), nameof(CompressedSha256_Pull) })]
+    [GlobalSetup(Target = nameof(CompressedSha256))]
     public async Task SetUpCompressedSha256()
     {
         content = Content(64 * 1024 * 1024);
-        rx = RxCore.FromBytes(content);
-        pull = Pull.Benchmarks.PullCore.FromBytes(content);
+        source = ByteSource.FromBytes(content);
 
-        var hash = await RxCore.CompressedSha256(rx);
-        Expect(await Pull.Benchmarks.PullCore.CompressedSha256(pull), hash);
-        if (hash.Length != 32)
+        var hash = await CompressedSha256();
+        if (hash.IsFailure || hash.Value.Length != 32)
         {
-            throw new InvalidOperationException($"{CompressedSha256Scenario}: a hash of {hash.Length} bytes.");
+            throw new InvalidOperationException($"Compressed().Sha256() did not give a hash: {hash}");
         }
     }
 
-    [Benchmark(Baseline = true), BenchmarkCategory(CompressedSha256Scenario)]
-    public Task<byte[]> CompressedSha256_Rx() => RxCore.CompressedSha256(rx);
+    /// <summary><c>Compressed().Sha256()</c> over 64 MiB.</summary>
+    [Benchmark]
+    public Task<Result<byte[]>> CompressedSha256() => source.Compressed().Sha256();
 
-    [Benchmark, BenchmarkCategory(CompressedSha256Scenario)]
-    public Task<Result<byte[]>> CompressedSha256_Pull() => Pull.Benchmarks.PullCore.CompressedSha256(pull);
-
-    [GlobalSetup(Targets = new[] { nameof(ReadAll_Rx), nameof(ReadAll_Pull) })]
+    [GlobalSetup(Target = nameof(ReadAll))]
     public async Task SetUpReadAll()
     {
         content = Content(50_000_000);
-        rx = RxCore.FromBytes(content);
-        pull = Pull.Benchmarks.PullCore.FromBytes(content);
+        source = ByteSource.FromBytes(content);
 
-        Expect(await RxCore.ReadAll(rx), content);
-        Expect(await Pull.Benchmarks.PullCore.ReadAll(pull), content);
+        Expect(await ReadAll(), content);
     }
 
-    [Benchmark(Baseline = true), BenchmarkCategory(ReadAllScenario)]
-    public Task<Result<byte[]>> ReadAll_Rx() => RxCore.ReadAll(rx);
+    /// <summary><c>ReadAll</c> of 50 MB.</summary>
+    [Benchmark]
+    public Task<Result<byte[]>> ReadAll() => source.ReadAll();
 
-    [Benchmark, BenchmarkCategory(ReadAllScenario)]
-    public Task<Result<byte[]>> ReadAll_Pull() => Pull.Benchmarks.PullCore.ReadAll(pull);
-
-    [GlobalSetup(Targets = new[] { nameof(Concat_Rx), nameof(Concat_Pull) })]
+    [GlobalSetup(Target = nameof(Concat))]
     public async Task SetUpConcat()
     {
         content = Content(1000 * 4096);
-        var parts = content.Chunk(4096).ToArray();
-        rx = RxCore.Concat(parts);
-        pull = Pull.Benchmarks.PullCore.Concat(parts);
+        source = ByteSource.Concat(content.Chunk(4096).Select(part => ByteSource.FromBytes(part)));
 
-        Expect(await Written(rx, RxCore.WriteTo), content);
-        Expect(await Written(pull, Pull.Benchmarks.PullCore.WriteTo), content);
+        Expect(await Written(source), content);
     }
 
-    [Benchmark(Baseline = true), BenchmarkCategory(ConcatScenario)]
-    public Task<Result> Concat_Rx() => RxCore.WriteTo(rx, Stream.Null);
+    /// <summary><c>Concat</c> of 1000 sources of 4 KiB, written to <see cref="Stream.Null"/>.</summary>
+    [Benchmark]
+    public Task<Result> Concat() => source.WriteTo(Stream.Null);
 
-    [Benchmark, BenchmarkCategory(ConcatScenario)]
-    public Task<Result> Concat_Pull() => Pull.Benchmarks.PullCore.WriteTo(pull, Stream.Null);
-
-    [GlobalSetup(Targets = new[] { nameof(Take_Rx), nameof(Take_Pull) })]
+    [GlobalSetup(Target = nameof(Take))]
     public async Task SetUpTake()
     {
         content = Content(64 * 1024 * 1024);
         file = global::System.IO.Path.GetTempFileName();
         await File.WriteAllBytesAsync(file, content);
-        rx = RxCore.FromFile(file);
-        pull = Pull.Benchmarks.PullCore.FromFile(file);
+        var path = file;
+        source = ByteSource.FromStreamFactory(() => File.OpenRead(path));
 
-        var head = content[..HeadSize];
-        Expect(await RxCore.Head(rx, HeadSize), head);
-        Expect(await Pull.Benchmarks.PullCore.Head(pull, HeadSize), head);
+        Expect(await Take(), content[..HeadSize]);
     }
 
-    [Benchmark(Baseline = true), BenchmarkCategory(TakeScenario)]
-    public Task<byte[]> Take_Rx() => RxCore.Head(rx, HeadSize);
+    /// <summary><c>Take</c> of the first 16 bytes of a 64 MiB file.</summary>
+    [Benchmark]
+    public Task<Result<byte[]>> Take() => source.Take(HeadSize).ReadAll();
 
-    [Benchmark, BenchmarkCategory(TakeScenario)]
-    public Task<Result<byte[]>> Take_Pull() => Pull.Benchmarks.PullCore.Head(pull, HeadSize);
-
-    [GlobalCleanup(Targets = new[] { nameof(Take_Rx), nameof(Take_Pull) })]
+    [GlobalCleanup(Target = nameof(Take))]
     public void CleanUpTake() => File.Delete(file);
 
     private static byte[] Content(int size)
@@ -139,10 +108,10 @@ public class PullVsRx
         return bytes;
     }
 
-    private static async Task<Result<byte[]>> Written(IByteSource source, Func<IByteSource, Stream, Task<Result>> write)
+    private static async Task<Result<byte[]>> Written(IByteSource source)
     {
         using var destination = new MemoryStream();
-        var written = await write(source, destination);
+        var written = await source.WriteTo(destination);
         return written.Map(() => destination.ToArray());
     }
 
@@ -153,14 +122,9 @@ public class PullVsRx
             throw new InvalidOperationException($"The read failed: {actual.Error}");
         }
 
-        Expect(actual.Value, expected);
-    }
-
-    private static void Expect(byte[] actual, byte[] expected)
-    {
-        if (!actual.AsSpan().SequenceEqual(expected))
+        if (!actual.Value.AsSpan().SequenceEqual(expected))
         {
-            throw new InvalidOperationException($"The read gave {actual.Length} bytes that are not the {expected.Length} expected.");
+            throw new InvalidOperationException($"The read gave {actual.Value.Length} bytes that are not the {expected.Length} expected.");
         }
     }
 }

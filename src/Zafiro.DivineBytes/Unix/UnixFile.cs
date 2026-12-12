@@ -19,16 +19,9 @@ public class UnixFile : INamedByteSource, IPermissioned, IOwned
         OwnerId = ownerId;
     }
 
-    public IObservable<byte[]> Bytes => inner.Bytes;
-
     public IAsyncEnumerable<ReadOnlyMemory<byte>> Chunks => inner.Chunks;
 
     public Maybe<long> Length => inner.Length;
-
-    public IDisposable Subscribe(IObserver<byte[]> observer)
-    {
-        return Bytes.Subscribe(observer);
-    }
 
     public int OwnerId { get; }
 }

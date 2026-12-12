@@ -9,8 +9,12 @@ to a signature or to the meaning of a member here goes back to the owner on
 #177.
 
 Sections 1 to 8 state the surface **after the cut** (#185). Section 9 says
-what exists before it and under which name. Section 10 gives the fate of
-every member that exists today.
+what existed before it and under which name. Section 10 gives the fate of
+every member that existed before it.
+
+**The cut is done** (#185): the library is what sections 1 to 8 say, and
+sections 9 and 13 are the record of how it got there. "Today" in section 10
+is the library before the cut.
 
 Every `CancellationToken` parameter is named `cancellationToken`, as in
 today's API (the sketch wrote `ct` for short): `ReadAll` and `ReadAllText`
@@ -621,6 +625,21 @@ token may not). **Changed**: same name, another signature or meaning.
 | `ProgressDoMixin.ProgressDo(this IObservable<byte>, ...)` (2) | Removed: `Progress`. Nothing uses them, here or in a consumer. |
 | `ObservableStream` | Not a helper of the carrier (a `Stream` that reports its position) and nothing uses it: left to the audit of #160. |
 
+### The other packages
+
+What the cut changed outside `Zafiro.DivineBytes` and `src/Zafiro/Reactive`,
+beside the unused API that the audit of #160 lists
+([list](https://github.com/SuperJMN/Zafiro/issues/160#issuecomment-7639608437)).
+
+| Member | Fate |
+|---|---|
+| `Zafiro.UI.IContentOpener.Open(IObservable<byte>, string)` and `OperatingSystemContentOpener.Open` | Changed: `Open(IByteSource contents, string name)`. |
+| `Zafiro.FileSystem.Mutable.IMutableFile.SetContents(IByteSource, IScheduler? scheduler = null, CancellationToken)` and its implementations in `Zafiro.FileSystem.Local` and `Zafiro.FileSystem.SeaweedFS` | Changed: `SetContents(IByteSource data, CancellationToken cancellationToken = default)`. No `WriteTo` takes a scheduler, so the parameter had nothing to act on. An implementer removes the parameter; a call that passes a scheduler removes the argument. |
+| `Zafiro.FileSystem.Core.DataMixin.Bytes(this IByteSource)` (obsolete) | Removed: `ReadAll()`. No consumer uses it. |
+| `Zafiro.FileSystem.Local.File.Bytes`, `File.Length` | Removed: never assigned and never read. The content is `GetContents()`. |
+| The `PackageReference`s of `Zafiro` to `Microsoft.Reactive.Testing` and `System.IO.Pipelines` | Removed with their only users, `Zafiro.Testing` and `ObservableMixin.ToStream`. A consumer that used either package through `Zafiro` references it itself. |
+| The packages `Zafiro.FileSystem.Dynamic` and `Zafiro.FileSystem.Sftp` | No longer published; their code is removed (#160). |
+
 ### The names of line 3 of the done condition of #176
 
 Searched in this repository and in Zafiro.Avalonia, Dotnet.Dmg,
@@ -643,6 +662,11 @@ stays as it is, and #185 moves or removes these two users (the
 recommendation: `IContentOpener.Open` takes an `IByteSource`, and
 `SftpFileSystem` goes to the audit of #160), or the line is amended to leave
 their paths out. The tables above assume the line stays.
+
+The owner decided that the line stays
+([#176](https://github.com/SuperJMN/Zafiro/issues/176#issuecomment-7635230126)):
+the cut changed `IContentOpener.Open` and removed `SftpFileSystem` with the
+audit of #160.
 
 Line 3 searches all of `src`, so #185 also rewrites
 `src/Zafiro/README.md:114`, which names `ReactiveData.ToObservable(Stream)`.

@@ -1,70 +1,212 @@
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
-using System.Reactive.Linq;
-using System.Reactive.Threading.Tasks;
+using System.Reactive;
 using System.Text;
 using CSharpFunctionalExtensions;
 
 namespace Zafiro.DivineBytes.Tests;
 
 /// <summary>
-/// The contract of <see cref="IByteSource"/>, checked for each factory of <see cref="ByteSource"/> that meets it.
+/// The contract of <see cref="IByteSource"/> on the pull carrier, <see cref="IByteSource.Chunks"/>, checked for
+/// each factory and operator. A later factory or operator adds a case to <see cref="AllFactories"/>.
 /// </summary>
 public class ByteSourceContractTests
 {
-    private const string Text = "The quick brown fox jumps over the lazy dog";
-    private const int ChunkSize = 8;
-    private const int Half = 20;
+    private const string DefaultText = "The quick brown fox jumps over the lazy dog";
+
+    /// <summary>Lines of 7 characters, so that each line with its terminator is one chunk of <see cref="Probe.ChunkSize"/> bytes.</summary>
+    private const string LinesText = "line 01\nline 02\nline 03\nline 04\nline 05\n";
+    private static readonly Uri Address = new("http://example.com/content");
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(10);
 
     public static TheoryData<Factory> Factories => new(AllFactories);
 
     public static TheoryData<Factory> FactoriesOverAResource => new(AllFactories.Where(factory => factory.OpensPerRead > 0));
 
+    public static TheoryData<Factory> FactoriesThatReleaseAStoppedRead => new(AllFactories.Where(factory => factory.OpensPerRead > 0 && factory.ReleasesAStoppedRead));
+
     public static TheoryData<Factory> FactoriesWithALength => new(AllFactories.Where(factory => factory.KnowsItsLength));
+
+    public static TheoryData<Factory> FactoriesThatOpenInATask => new(AllFactories.Where(factory => factory.OpensInATask));
+
+    public static TheoryData<FailingSource> SourcesThatFail => new(AllSourcesThatFail);
+
+    public static TheoryData<StatedLength, int> StatedLengthsOneByteOff
+    {
+        get
+        {
+            var data = new TheoryData<StatedLength, int>();
+            foreach (var stated in AllStatedLengths)
+            {
+                data.Add(stated, -1);
+                data.Add(stated, 1);
+            }
+
+            return data;
+        }
+    }
 
     private static Factory[] AllFactories =>
     [
-        new("FromBytes", 0, true, probe => ByteSource.FromBytes(probe.Content, ChunkSize)),
-        new("FromString", 0, true, probe => ByteSource.FromString(probe.Text, Encoding.UTF8, ChunkSize)),
-        new("FromStreamFactory", 1, false, probe => ByteSource.FromStreamFactory(() => probe.OpenStream(), ChunkSize)),
-        new("FromStreamFactory with a length", 1, true, probe => ByteSource.FromStreamFactory(() => probe.OpenStream(), Maybe.From(probe.Content.LongLength), ChunkSize)),
-        new("FromAsyncStreamFactory", 1, false, probe => ByteSource.FromAsyncStreamFactory(probe.OpenStreamAsync, ChunkSize), OpensInATask: true),
-        new("FromAsyncStreamFactory with a length", 1, true, probe => ByteSource.FromAsyncStreamFactory(probe.OpenStreamAsync, Maybe.From(probe.Content.LongLength), ChunkSize), OpensInATask: true),
-        new("Concat of sources in memory", 0, true, probe => ByteSource.Concat(
-            ByteSource.FromBytes(probe.Content[..Half], ChunkSize),
-            ByteSource.FromString(probe.Text[Half..], Encoding.UTF8, ChunkSize))),
-        new("Concat of sources over streams", 2, true, probe => ByteSource.Concat(
-            ByteSource.FromStreamFactory(() => probe.OpenStream(..Half), Maybe.From((long)Half), ChunkSize),
-            ByteSource.FromStreamFactory(() => probe.OpenStream(Half..), Maybe.From((long)probe.Content.Length - Half), ChunkSize))),
-        new("FromDisposableAsync", 1, false, probe => ByteSource.FromDisposableAsync(
+        new("Empty", 0, true, _ => ByteSource.Empty, Text: ""),
+        new("FromBytes", 0, true, probe => ByteSource.FromBytes(probe.Content)),
+        new("FromBytes of a memory", 0, true, probe => ByteSource.FromBytes(probe.Content.AsMemory())),
+        new("FromString", 0, true, probe => ByteSource.FromString(probe.Text)),
+        new("FromStreamFactory", 1, false, probe => ByteSource.FromStreamFactory(probe.OpenStream, chunkSize: Probe.ChunkSize)),
+        new("FromStreamFactory with a length", 1, true, probe => ByteSource.FromStreamFactory(probe.OpenStream, probe.Content.LongLength, Probe.ChunkSize)),
+        new("FromAsyncStreamFactory", 1, false, probe => ByteSource.FromAsyncStreamFactory(probe.OpenStreamAsync, chunkSize: Probe.ChunkSize), OpensInATask: true),
+        new("FromAsyncStreamFactory with a length", 1, true, probe => ByteSource.FromAsyncStreamFactory(probe.OpenStreamAsync, probe.Content.LongLength, Probe.ChunkSize), OpensInATask: true),
+        new("FromUri", 1, false, probe => ByteSource.FromUri(Address, new HttpClient(new Server(probe))), OpensInATask: true),
+        new("FromUri of a string", 1, false, probe => ByteSource.FromUri(Address.ToString(), new HttpClient(new Server(probe))).Value, OpensInATask: true),
+        new("FromWriter", 1, false, probe => ByteSource.FromWriter(probe.Write), OpensInATask: true),
+        new("FromWriter with synchronous writes", 1, false, probe => ByteSource.FromWriter(probe.WriteSynchronously), OpensInATask: true),
+        new("FromWriter with a length", 1, true, probe => ByteSource.FromWriter(probe.Write, probe.Content.LongLength), OpensInATask: true),
+        new("Defer", 1, false, probe => ByteSource.Defer(_ => Task.FromResult(Result.Success(StreamSource(probe))))),
+        new("Defer with a length", 1, true, probe => ByteSource.Defer(_ => Task.FromResult(Result.Success(StreamSource(probe))), probe.Content.LongLength)),
+        new("Using", 1, false, probe => ByteSource.Using(probe.OpenLeaseAsync, lease => lease.Content), OpensInATask: true),
+        new("Using with a length", 1, true, probe => ByteSource.Using(probe.OpenLeaseAsync, lease => lease.Content, probe.Content.LongLength), OpensInATask: true),
+        new("Using over a Defer", 1, false, probe => ByteSource.Using(
             probe.OpenLeaseAsync,
-            lease => lease.Content), OpensInATask: true),
-        new("FromDisposableAsync with a transform", 1, false, probe => ByteSource.FromDisposableAsync(
-            probe.OpenLeaseAsync,
-            lease => Result.Success(lease.Content)), OpensInATask: true),
-        new("FromDisposableAsync with an asynchronous transform", 1, false, probe => ByteSource.FromDisposableAsync(
-            probe.OpenLeaseAsync,
-            lease => Task.FromResult(Result.Success(lease.Content))), OpensInATask: true),
-        new("FromDisposableAsync with a length", 1, true, probe => ByteSource.FromDisposableAsync(
-            probe.OpenLeaseAsync,
-            lease => lease.Content,
-            Maybe.From(probe.Content.LongLength)), OpensInATask: true),
-#pragma warning disable CS0618 // The obsolete URI entry points keep working until they are removed
-        new("HttpUriContentProvider", 1, false, probe => new HttpUriContentProvider(new HttpClient(new Server(probe)))
-            .GetByteSourceAsync(new Uri("http://example.com/content")).GetAwaiter().GetResult().Value, OpensInATask: true),
-#pragma warning restore CS0618
+            lease => ByteSource.Defer(_ => Task.FromResult(Result.Success(lease.Content)))), OpensInATask: true),
+        new("FromChunks", 1, false, probe => ByteSource.FromChunks(probe.ReadChunks), OpensInATask: true),
+        new("FromChunks with a length", 1, true, probe => ByteSource.FromChunks(probe.ReadChunks, probe.Content.LongLength), OpensInATask: true),
+        new("WithLength", 1, true, probe => StreamSource(probe).WithLength(probe.Content.LongLength)),
+        new("Through the identity", 1, false, probe => StreamSource(probe).Through(Pipe.Identity)),
+        new("Through an encoder", 1, false, probe => StreamSource(probe).Through(Pipe.Encode(destination => destination))),
+        new("Through a pipe then another", 1, false, probe => StreamSource(probe).Through(Pipe.Encode(destination => destination).Then(Pipe.Identity))),
+        new("Tee into a sink of chunks", 1, false, probe => StreamSource(probe).Tee(Pipelines.Collect, out _)),
+        new("Tee into a sink that reads", 1, false, probe => StreamSource(probe).Tee(Pipelines.Reader, out _)),
+        new("Tee into a pipe into a sink", 1, false, probe => StreamSource(probe).Tee(Pipelines.Upper.Into(Pipelines.Collect), out _)),
+        new("Tee with a length", 1, true, probe => ByteSource.FromStreamFactory(probe.OpenStream, probe.Content.LongLength, Probe.ChunkSize).Tee(Pipelines.Collect, out _)),
+        new("Concat", 2, false, probe => ByteSource.Concat(PartSource(probe, ..12), PartSource(probe, 12..))),
+        new("Concat with lengths", 2, true, probe => ByteSource.Concat(PartSource(probe, ..12, 12), PartSource(probe, 12.., probe.Content.LongLength - 12))),
+        new("Append", 2, false, probe => PartSource(probe, ..12).Append(PartSource(probe, 12..))),
+        new("Append with lengths", 2, true, probe => PartSource(probe, ..12, 12).Append(PartSource(probe, 12.., probe.Content.LongLength - 12))),
+        new("Take", 1, false, probe => StreamSource(probe).Append(ByteSource.FromString(" and more")).Take(probe.Content.LongLength)),
+        new("Take with a length", 1, true, probe => LengthSource(probe).Append(ByteSource.FromString(" and more")).Take(probe.Content.LongLength)),
+        new("Skip", 1, false, probe => ByteSource.FromString("ahead").Append(StreamSource(probe)).Skip(5)),
+        new("Skip with a length", 1, true, probe => ByteSource.FromString("ahead").Append(LengthSource(probe)).Skip(5)),
+        new("Rechunk", 1, false, probe => ByteSource.FromStreamFactory(probe.OpenStream, chunkSize: 3).Rechunk(Probe.ChunkSize)),
+        new("Rechunk with a length", 1, true, probe => ByteSource.FromStreamFactory(probe.OpenStream, probe.Content.LongLength, 3).Rechunk(Probe.ChunkSize)),
+        new("Finally", 1, false, probe => StreamSource(probe).Finally(() => { })),
+        new("Finally of a task", 1, false, probe => StreamSource(probe).Finally(() => ValueTask.CompletedTask)),
+        new("Finally with a length", 1, true, probe => LengthSource(probe).Finally(() => { })),
+        new("Timeout", 1, false, probe => StreamSource(probe).Timeout(Guard)),
+        new("Timeout with a length", 1, true, probe => LengthSource(probe).Timeout(Guard)),
+        new("Throttle", 1, false, probe => StreamSource(probe).Throttle(1, new InstantTime())),
+        new("Throttle with a length", 1, true, probe => LengthSource(probe).Throttle(1, new InstantTime())),
+        new("Retry", 1, false, probe => StreamSource(probe).Retry(2), OpensOfAFailingRead: 3),
+        new("Retry with a length", 1, true, probe => LengthSource(probe).Retry(2), OpensOfAFailingRead: 3),
+        new("Through the pipes of the operators", 1, false, probe => StreamSource(probe).Through(
+            Pipe.Skip(0).Then(Pipe.Take(long.MaxValue)).Then(Pipe.Rechunk(Probe.ChunkSize)).Then(Pipe.Timeout(Guard)).Then(Pipe.Throttle(long.MaxValue)))),
+        new("Compressed, then decoded", 1, false, probe => StreamSource(probe).Compressed().Through(
+            Pipe.Decode(input => new DeflateStream(input, CompressionMode.Decompress), Probe.ChunkSize))),
+        new("Through GZip, then decoded", 1, false, probe => StreamSource(probe).Through(
+            Pipe.GZip().Then(Pipe.Decode(input => new GZipStream(input, CompressionMode.Decompress), Probe.ChunkSize)))),
+        new("Sha256 passing through", 1, false, probe => StreamSource(probe).Sha256(out _)),
+        new("Crc32 passing through", 1, false, probe => StreamSource(probe).Crc32(out _)),
+        new("Count passing through", 1, false, probe => StreamSource(probe).Count(out _)),
+        new("Count passing through with a length", 1, true, probe => LengthSource(probe).Count(out _)),
+        new("Progress", 1, false, probe => StreamSource(probe).Progress(Observer.Create<long>(_ => { }))),
+        new("Progress to an observable", 1, false, probe => StreamSource(probe).Progress(out _)),
+        new("Progress with a length", 1, true, probe => LengthSource(probe).Progress(out _)),
+        new("FromObservable of ToObservable", 1, false, probe => RoundTrip(StreamSource(probe)), ReleasesAStoppedRead: false),
+        new("FromObservable of ToObservable with a length", 1, true, probe => RoundTrip(LengthSource(probe)), ReleasesAStoppedRead: false),
+        new("FromLines of Lines", 1, false, probe => ByteSource.FromLines(StreamSource(probe).Lines()), Text: LinesText),
     ];
 
-    public static TheoryData<Factory> FactoriesThatOpenInATask => new(AllFactories.Where(factory => factory.OpensInATask));
+    private static FailingSource[] AllSourcesThatFail =>
+    [
+        new("Failed", 0, _ => ByteSource.Failed(Probe.Failure)),
+        new("Defer of a failed result", 0, _ => ByteSource.Defer(_ => Task.FromResult(Result.Failure<IByteSource>(Probe.Failure)))),
+        new("Defer whose factory throws", 0, _ => ByteSource.Defer(_ => throw new IOException(Probe.Failure))),
+        new("Using whose acquisition fails", 0, _ => ByteSource.Using(
+            _ => Task.FromResult(Result.Failure<Probe.Lease>(Probe.Failure)),
+            lease => lease.Content)),
+        new("Using whose acquisition throws", 0, _ => ByteSource.Using<Probe.Lease>(
+            _ => throw new IOException(Probe.Failure),
+            lease => lease.Content)),
+        new("Using whose use throws", 1, probe => ByteSource.Using(
+            probe.OpenLeaseAsync,
+            _ => throw new IOException(Probe.Failure))),
+        new("Using over a Defer of a failed result", 1, probe => ByteSource.Using(
+            probe.OpenLeaseAsync,
+            _ => ByteSource.Defer(_ => Task.FromResult(Result.Failure<IByteSource>(Probe.Failure))))),
+        new("Using over a Defer whose factory throws", 1, probe => ByteSource.Using(
+            probe.OpenLeaseAsync,
+            _ => ByteSource.Defer(_ => throw new IOException(Probe.Failure)))),
+        new("FromWriter whose writer returns a failure", 0, _ => ByteSource.FromWriter(async (destination, cancellationToken) =>
+        {
+            await destination.WriteAsync(new byte[] { 1 }, cancellationToken);
+            return Result.Failure(Probe.Failure);
+        })),
+        new("FromWriter whose writer throws", 0, _ => ByteSource.FromWriter(async (destination, cancellationToken) =>
+        {
+            await destination.WriteAsync(new byte[] { 1 }, cancellationToken);
+            throw new IOException(Probe.Failure);
+        })),
+        new("Through an encoder that cannot be created", 0, probe => StreamSource(probe).Through(Pipe.Encode(_ => throw new IOException(Probe.Failure)))),
+        new("Through an encoder that fails", 1, probe => StreamSource(probe).Through(Pipe.Encode(_ => new FailingEncoder()))),
+        new("Tee into a sink that fails", 1, probe => StreamSource(probe).Tee(Sink.Fold<int>(() => 0, (_, _) => throw new IOException(Probe.Failure)), out _)),
+        new("Tee into a sink that reads and fails", 1, probe => StreamSource(probe).Tee(Sink.FromReader<int>((_, _) => Task.FromResult(Result.Failure<int>(Probe.Failure))), out _)),
+        new("Concat with a part that fails", 1, probe => ByteSource.Concat(StreamSource(probe), ByteSource.Failed(Probe.Failure))),
+        new("Append of a source that fails", 1, probe => StreamSource(probe).Append(ByteSource.Failed(Probe.Failure))),
+        new("Take of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Take(4)),
+        new("Skip of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Skip(4)),
+        new("Rechunk of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Rechunk(4)),
+        new("Finally whose action throws", 1, probe => StreamSource(probe).Finally(new Action(() => throw new IOException(Probe.Failure)))),
+        new("Timeout of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Timeout(Guard)),
+        new("Throttle of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Throttle(1, new InstantTime())),
+        new("Retry of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Retry(2)),
+        new("Compressed of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Compressed()),
+        new("Through a decoder of a source that fails", 0, _ => ByteSource.Failed(Probe.Failure).Through(Pipe.Inflate())),
+        new("Through a decoder that cannot be created", 0, probe => StreamSource(probe).Through(Pipe.Decode(_ => throw new IOException(Probe.Failure)))),
+        new("Through a decoder that fails", 1, probe => StreamSource(probe).Through(Pipe.Decode(input => new FailingDecoder(input)))),
+        new("Sha256 passing through a source that fails", 0, probe => ByteSource.Failed(Probe.Failure).Sha256(out _)),
+        new("Crc32 passing through a source that fails", 0, probe => ByteSource.Failed(Probe.Failure).Crc32(out _)),
+        new("Count passing through a source that fails", 0, probe => ByteSource.Failed(Probe.Failure).Count(out _)),
+        new("Progress of a source that fails", 0, probe => ByteSource.Failed(Probe.Failure).Progress(out _)),
+        new("Progress whose observer throws", 1, probe => StreamSource(probe).Progress(Observer.Create<long>(_ => throw new IOException(Probe.Failure)))),
+        new("FromObservable of an observable that fails", 0, _ => ByteSource.FromObservable(global::System.Reactive.Linq.Observable.Throw<ReadOnlyMemory<byte>>(new IOException(Probe.Failure)))),
+        new("FromObservable of ToObservable of a source that fails", 1, probe => RoundTrip(StreamSource(probe).Append(ByteSource.Failed(Probe.Failure)))),
+        new("FromLines of Lines of a source that fails", 1, probe => ByteSource.FromLines(StreamSource(probe).Append(ByteSource.Failed(Probe.Failure)).Lines())),
+    ];
+
+    private static StatedLength[] AllStatedLengths =>
+    [
+        new("FromStreamFactory", (probe, length) => ByteSource.FromStreamFactory(probe.OpenStream, length, Probe.ChunkSize)),
+        new("FromAsyncStreamFactory", (probe, length) => ByteSource.FromAsyncStreamFactory(probe.OpenStreamAsync, length, Probe.ChunkSize)),
+        new("FromWriter", (probe, length) => ByteSource.FromWriter(probe.Write, length)),
+        new("Defer", (probe, length) => ByteSource.Defer(_ => Task.FromResult(Result.Success(StreamSource(probe))), length)),
+        new("Using", (probe, length) => ByteSource.Using(probe.OpenLeaseAsync, lease => lease.Content, length)),
+        new("FromChunks", (probe, length) => ByteSource.FromChunks(probe.ReadChunks, length)),
+        new("FromObservable", (probe, length) => ByteSource.FromObservable(
+            global::System.Reactive.Linq.Observable.Using(
+                () => (MemoryStream)probe.OpenStream(),
+                stream => global::System.Reactive.Linq.Observable.Return<ReadOnlyMemory<byte>>(stream.ToArray())),
+            length)),
+    ];
 
     [Theory]
     [MemberData(nameof(FactoriesOverAResource))]
     public void Creating_a_source_opens_nothing(Factory factory)
     {
-        var probe = new Probe(Text);
+        var probe = factory.NewProbe();
 
         factory.Create(probe);
+
+        Assert.Equal(0, probe.Opened);
+    }
+
+    [Theory]
+    [MemberData(nameof(FactoriesOverAResource))]
+    public async Task Asking_for_an_enumerator_opens_nothing(Factory factory)
+    {
+        var probe = factory.NewProbe();
+        var source = factory.Create(probe);
+
+        await source.Chunks.GetAsyncEnumerator().DisposeAsync().AsTask().WaitAsync(Guard);
 
         Assert.Equal(0, probe.Opened);
     }
@@ -73,14 +215,14 @@ public class ByteSourceContractTests
     [MemberData(nameof(Factories))]
     public async Task Two_reads_in_sequence_return_the_same_bytes(Factory factory)
     {
-        var probe = new Probe(Text);
+        var probe = factory.NewProbe();
         var source = factory.Create(probe);
 
-        var first = await source.ReadAll().WaitAsync(Guard);
-        var second = await source.ReadAll().WaitAsync(Guard);
+        var first = await Reads.All(source);
+        var second = await Reads.All(source);
 
-        Assert.Equal(probe.Content, first.Value);
-        Assert.Equal(probe.Content, second.Value);
+        Assert.Equal(probe.Content, first);
+        Assert.Equal(probe.Content, second);
         Assert.Equal(2 * factory.OpensPerRead, probe.Opened);
     }
 
@@ -88,318 +230,274 @@ public class ByteSourceContractTests
     [MemberData(nameof(Factories))]
     public async Task Reads_that_overlap_return_the_same_bytes(Factory factory)
     {
-        var probe = new Probe(Text);
+        var probe = factory.NewProbe();
         var source = factory.Create(probe);
-        var readsStartedDuringTheOuterRead = new List<Task<Result<byte[]>>>();
-        var outerRead = ByteSource.FromByteObservable(source.Bytes.Do(_ => readsStartedDuringTheOuterRead.Add(source.ReadAll())));
+        var first = new List<ReadOnlyMemory<byte>>();
+        var second = new List<ReadOnlyMemory<byte>>();
 
-        var outer = await outerRead.ReadAll().WaitAsync(Guard);
-        var inner = await Task.WhenAll(readsStartedDuringTheOuterRead).WaitAsync(Guard);
+        await using (var one = source.Chunks.GetAsyncEnumerator())
+        await using (var other = source.Chunks.GetAsyncEnumerator())
+        {
+            while (await one.MoveNextAsync().AsTask().WaitAsync(Guard))
+            {
+                first.Add(one.Current);
+                Assert.True(await other.MoveNextAsync().AsTask().WaitAsync(Guard));
+                second.Add(other.Current);
+            }
 
-        Assert.Equal(probe.Content, outer.Value);
-        Assert.NotEmpty(inner);
-        Assert.All(inner, read => Assert.Equal(probe.Content, read.Value));
+            Assert.False(await other.MoveNextAsync().AsTask().WaitAsync(Guard));
+        }
+
+        Assert.Equal(probe.Content, Reads.Bytes(first));
+        Assert.Equal(probe.Content, Reads.Bytes(second));
     }
 
     [Theory]
     [MemberData(nameof(Factories))]
-    public async Task A_consumer_owns_the_chunks_it_receives(Factory factory)
+    public async Task A_read_yields_no_empty_chunk(Factory factory)
     {
-        var probe = new Probe(Text);
+        var source = factory.Create(factory.NewProbe());
+
+        var chunks = await Reads.Chunks(source);
+
+        Assert.DoesNotContain(chunks, chunk => chunk.IsEmpty);
+    }
+
+    [Theory]
+    [MemberData(nameof(Factories))]
+    public async Task The_chunks_of_a_read_stay_as_they_were_yielded(Factory factory)
+    {
+        var probe = factory.NewProbe();
         var source = factory.Create(probe);
 
-        var chunks = await source.Bytes.ToList().ToTask().WaitAsync(Guard);
-        var received = chunks.Select(chunk => chunk.ToArray()).ToList();
-        chunks.ToList().ForEach(Array.Clear);
-        var second = await source.ReadAll().WaitAsync(Guard);
+        var kept = await Reads.Chunks(source);
+        await Reads.All(source);
 
-        Assert.Equal(probe.Content, received.SelectMany(chunk => chunk));
-        Assert.Equal(probe.Content, second.Value);
+        Assert.Equal(probe.Content, Reads.Bytes(kept));
     }
 
     [Theory]
     [MemberData(nameof(FactoriesWithALength))]
     public async Task Length_is_the_number_of_bytes_read(Factory factory)
     {
-        var source = factory.Create(new Probe(Text));
+        var source = factory.Create(factory.NewProbe());
 
-        var read = await source.ReadAll().WaitAsync(Guard);
+        var read = await Reads.All(source);
 
-        Assert.Equal(read.Value.LongLength, source.Length.Value);
+        Assert.Equal(read.LongLength, source.Length.Value);
     }
 
     [Theory]
     [MemberData(nameof(Factories))]
     public void Length_is_known_only_when_the_factory_is_given_it_or_holds_the_content(Factory factory)
     {
-        var source = factory.Create(new Probe(Text));
+        var source = factory.Create(factory.NewProbe());
 
         Assert.Equal(factory.KnowsItsLength, source.Length.HasValue);
     }
 
     [Theory]
     [MemberData(nameof(FactoriesOverAResource))]
-    public async Task A_complete_read_releases_what_it_opened(Factory factory)
+    public async Task What_a_complete_read_opened_is_released_when_its_await_returns(Factory factory)
     {
-        var probe = new Probe(Text);
+        var probe = factory.NewProbe();
         var source = factory.Create(probe);
 
-        var read = await source.ReadAll().WaitAsync(Guard);
+        await Reads.All(source);
 
-        Assert.True(read.IsSuccess);
         Assert.Equal(factory.OpensPerRead, probe.Opened);
         Assert.Equal(factory.OpensPerRead, probe.Released);
     }
 
     [Theory]
     [MemberData(nameof(FactoriesOverAResource))]
-    public async Task A_read_that_fails_releases_what_it_opened(Factory factory)
+    public async Task What_a_read_that_fails_opened_is_released_when_its_await_returns(Factory factory)
     {
-        var probe = new Probe(Text, failsAfterTheFirstChunk: true);
+        var probe = factory.NewProbe(failsAfterTheFirstChunk: true);
         var source = factory.Create(probe);
 
-        var read = await source.ReadAll().WaitAsync(Guard);
+        var failure = await Reads.Failure(source);
 
-        Assert.True(read.IsFailure);
-        Assert.Contains(Probe.Failure, read.Error);
+        Assert.Contains(Probe.Failure, failure?.Message);
+        Assert.Equal(factory.OpensOfAFailingRead, probe.Opened);
+        Assert.Equal(factory.OpensOfAFailingRead, probe.Released);
+    }
+
+    [Theory]
+    [MemberData(nameof(FactoriesThatReleaseAStoppedRead))]
+    public async Task What_a_read_that_stops_early_opened_is_released_when_its_await_returns(Factory factory)
+    {
+        var probe = factory.NewProbe();
+        var source = factory.Create(probe);
+
+        var firstChunk = await Reads.FirstChunk(source);
+
+        Assert.Equal(probe.Content[..Probe.ChunkSize], firstChunk);
         Assert.Equal(1, probe.Opened);
         Assert.Equal(1, probe.Released);
     }
 
     [Theory]
-    [MemberData(nameof(FactoriesOverAResource))]
-    public async Task A_subscription_disposed_early_releases_what_it_opened(Factory factory)
+    [MemberData(nameof(FactoriesThatReleaseAStoppedRead))]
+    public async Task What_a_read_cancelled_between_chunks_opened_is_released_when_its_await_returns(Factory factory)
     {
-        var probe = new Probe(Text);
-        var source = factory.Create(probe);
-
-        var firstChunk = await source.Bytes.FirstAsync().ToTask().WaitAsync(Guard);
-        await probe.EverythingOpenedIsReleased.WaitAsync(Guard);
-
-        Assert.Equal(probe.Content[..ChunkSize], firstChunk);
-        Assert.InRange(probe.Opened, 1, factory.OpensPerRead);
-        Assert.Equal(probe.Opened, probe.Released);
-    }
-
-    [Theory]
-    [MemberData(nameof(FactoriesThatOpenInATask))]
-    public async Task A_subscription_disposed_while_the_factory_opens_releases_what_it_opens_without_reading_it(Factory factory)
-    {
-        var probe = new Probe(Text, opensWhenLetOpen: true);
-        var source = factory.Create(probe);
-        var chunksReceived = 0;
-
-        source.Bytes.Subscribe(_ => Interlocked.Increment(ref chunksReceived), _ => { }).Dispose();
-        probe.LetOpen();
-        await probe.SomethingOpened.WaitAsync(Guard);
-        await probe.EverythingOpenedIsReleased.WaitAsync(Guard);
-
-        Assert.Equal(1, probe.Opened);
-        Assert.Equal(1, probe.Released);
-        Assert.Equal(0, probe.Reads);
-        Assert.Equal(0, Volatile.Read(ref chunksReceived));
-    }
-
-    [Theory]
-    [MemberData(nameof(FactoriesThatOpenInATask))]
-    public async Task A_read_cancelled_while_the_factory_opens_fails_once_what_it_opens_is_released_without_reading_it(Factory factory)
-    {
-        var probe = new Probe(Text, opensWhenLetOpen: true);
+        var probe = factory.NewProbe();
         var source = factory.Create(probe);
         using var cancellation = new CancellationTokenSource();
 
-        var read = source.ReadAll(cancellation.Token);
-        var releasedWhenTheResultArrives = read.ContinueWith(_ => probe.Released, TaskContinuationOptions.ExecuteSynchronously);
+        await using (var read = source.Chunks.GetAsyncEnumerator(cancellation.Token))
+        {
+            Assert.True(await read.MoveNextAsync().AsTask().WaitAsync(Guard));
+            cancellation.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.MoveNextAsync().AsTask().WaitAsync(Guard));
+        }
+
+        Assert.Equal(1, probe.Opened);
+        Assert.Equal(1, probe.Released);
+    }
+
+    [Theory]
+    [MemberData(nameof(FactoriesThatOpenInATask))]
+    public async Task What_a_read_cancelled_while_the_factory_opens_then_opens_is_released_unread_when_its_await_returns(Factory factory)
+    {
+        var probe = factory.NewProbe(opensWhenLetOpen: true);
+        var source = factory.Create(probe);
+        using var cancellation = new CancellationTokenSource();
+
+        var read = Reads.Failure(source, cancellation.Token);
         cancellation.Cancel();
         probe.LetOpen();
+        var failure = await read;
 
-        Assert.True((await read.WaitAsync(Guard)).IsFailure);
-        Assert.Equal(1, await releasedWhenTheResultArrives);
+        Assert.IsAssignableFrom<OperationCanceledException>(failure);
         Assert.Equal(1, probe.Opened);
+        Assert.Equal(1, probe.Released);
         Assert.Equal(0, probe.Reads);
     }
 
-    // FromStream is single-use by decision (#138), so it is not one of the factories above: these tests pin
-    // what it does instead.
-#pragma warning disable CS0618
-    [Fact]
-    public async Task FromStream_reads_its_stream_once_and_releases_it()
+    [Theory]
+    [MemberData(nameof(SourcesThatFail))]
+    public async Task A_source_that_fails_fails_every_read_with_its_error_and_releases_what_the_read_opened(FailingSource failing)
     {
-        var probe = new Probe(Text);
-        var source = ByteSource.FromStream(probe.OpenStream(), ChunkSize);
+        var probe = new Probe(DefaultText);
+        var source = failing.Create(probe);
 
-        var read = await source.ReadAll().WaitAsync(Guard);
+        var first = await Reads.Failure(source);
+        var second = await Reads.Failure(source);
 
-        Assert.Equal(probe.Content, read.Value);
+        Assert.Equal(Probe.Failure, first?.Message);
+        Assert.Equal(Probe.Failure, second?.Message);
+        Assert.Equal(2 * failing.OpensPerRead, probe.Opened);
+        Assert.Equal(2 * failing.OpensPerRead, probe.Released);
+    }
+
+    [Theory]
+    [MemberData(nameof(SourcesThatFail))]
+    public void A_source_that_fails_has_no_length(FailingSource failing)
+    {
+        var source = failing.Create(new Probe(DefaultText));
+
+        Assert.False(source.Length.HasValue);
+    }
+
+    [Theory]
+    [MemberData(nameof(StatedLengthsOneByteOff))]
+    public async Task A_read_whose_bytes_differ_from_the_stated_length_fails_at_the_terminal_and_releases_what_it_opened(StatedLength factory, int offset)
+    {
+        var probe = new Probe(DefaultText);
+        var length = probe.Content.LongLength + offset;
+
+        var result = await factory.Create(probe, length).ReadAll().WaitAsync(Guard);
+
+        Assert.Contains($"{length}", result.Error);
+        Assert.Equal(1, probe.Opened);
         Assert.Equal(1, probe.Released);
     }
 
     [Fact]
-    public async Task FromStream_fails_a_second_read_saying_it_is_single_use()
+    public async Task FromUri_fails_the_read_when_the_request_fails_naming_the_uri()
     {
-        var probe = new Probe(Text);
-        var source = ByteSource.FromStream(probe.OpenStream(), ChunkSize);
+        var source = ByteSource.FromUri(Address, new HttpClient(new Answer(HttpStatusCode.NotFound)));
 
-        await source.ReadAll().WaitAsync(Guard);
-        var second = await source.ReadAll().WaitAsync(Guard);
+        var failure = await Reads.Failure(source);
 
-        Assert.True(second.IsFailure);
-        Assert.Contains("single-use", second.Error);
-        Assert.Contains(nameof(ByteSource.FromStreamFactory), second.Error);
-        Assert.Equal(1, probe.Opened);
+        Assert.Contains(Address.ToString(), failure?.Message);
+    }
+
+    [Theory]
+    [InlineData("ftp://example.com/content")]
+    [InlineData("file:///tmp/content")]
+    [InlineData("/content")]
+    public async Task FromUri_fails_the_read_of_a_uri_that_is_not_http_without_a_request(string uri)
+    {
+        var server = new Answer(HttpStatusCode.OK);
+        var source = ByteSource.FromUri(new Uri(uri, UriKind.RelativeOrAbsolute), new HttpClient(server));
+
+        var failure = await Reads.Failure(source);
+
+        Assert.Contains("Unsupported URI", failure?.Message);
+        Assert.Equal(0, server.Requests);
     }
 
     [Fact]
-    public void FromStream_has_the_remaining_length_of_a_seekable_stream_before_it_is_read()
+    public async Task FromUri_of_a_string_with_another_scheme_fails_the_read_without_a_request()
     {
-        var probe = new Probe(Text);
-        var stream = probe.OpenStream();
-        stream.Position = Half;
+        var server = new Answer(HttpStatusCode.OK);
+        var source = ByteSource.FromUri("ftp://example.com/content", new HttpClient(server));
 
-        var source = ByteSource.FromStream(stream, ChunkSize);
+        var read = await source.Value.ReadAll().WaitAsync(Guard);
 
-        Assert.Equal(probe.Content.LongLength - Half, source.Length.Value);
+        Assert.Contains("Unsupported URI scheme", read.Error);
+        Assert.Equal(0, server.Requests);
     }
 
-    [Fact]
-    public async Task FromStream_has_no_length_once_it_is_read()
+    [Theory]
+    [InlineData("not a uri")]
+    [InlineData("relative/content")]
+    [InlineData("")]
+    public void FromUri_of_a_string_that_is_not_an_absolute_uri_is_a_failure_without_a_request(string uri)
     {
-        var probe = new Probe(Text);
-        var source = ByteSource.FromStream(probe.OpenStream(), Maybe.From(probe.Content.LongLength), ChunkSize);
+        var server = new Answer(HttpStatusCode.OK);
 
-        await source.ReadAll().WaitAsync(Guard);
+        var source = ByteSource.FromUri(uri, new HttpClient(server));
 
-        Assert.False(source.Length.HasValue);
+        Assert.Contains("Invalid URI", source.Error);
+        Assert.Equal(0, server.Requests);
     }
-#pragma warning restore CS0618
+
+    private static IByteSource StreamSource(Probe probe) => ByteSource.FromStreamFactory(probe.OpenStream, chunkSize: Probe.ChunkSize);
+
+    private static IByteSource LengthSource(Probe probe) => ByteSource.FromStreamFactory(probe.OpenStream, probe.Content.LongLength, Probe.ChunkSize);
+
+    /// <summary>A source read through Rx and back, through the public <c>FromObservable</c>.</summary>
+    private static IByteSource RoundTrip(IByteSource source) => ByteSource.FromObservable(source.ToObservable(), source.Length);
+
+    private static IByteSource PartSource(Probe probe, Range range, Maybe<long> length = default) => ByteSource.FromStreamFactory(() => probe.OpenStream(range), length, Probe.ChunkSize);
 
     /// <summary>
-    /// A factory of <see cref="ByteSource"/>, the resources one read of its source opens, whether its source
-    /// has a <see cref="IByteSource.Length"/> and whether it opens them in a task (<see cref="Probe.OpenStreamAsync"/>,
-    /// <see cref="Probe.OpenLeaseAsync"/> or the server), which waits until the probe lets it open.
+    /// A factory, the resources one read of its source opens, whether its source has a
+    /// <see cref="IByteSource.Length"/>, whether it opens them in a task, which waits until the probe lets it
+    /// open, the text its source yields, and the resources one read opens when the content fails after its first
+    /// chunk every time it is read, and whether a read that stops before its end has released what it opened when
+    /// its await returns: a source read through Rx releases it later, since disposing a subscription does not wait.
     /// </summary>
-    public sealed record Factory(string Name, int OpensPerRead, bool KnowsItsLength, Func<Probe, IByteSource> Create, bool OpensInATask = false)
+    public sealed record Factory(string Name, int OpensPerRead, bool KnowsItsLength, Func<Probe, IByteSource> Create, bool OpensInATask = false, string Text = DefaultText, int OpensOfAFailingRead = 1, bool ReleasesAStoppedRead = true)
+    {
+        public Probe NewProbe(bool failsAfterTheFirstChunk = false, bool opensWhenLetOpen = false) => new(Text, failsAfterTheFirstChunk, opensWhenLetOpen);
+
+        public override string ToString() => Name;
+    }
+
+    /// <summary>A source whose every read fails with <see cref="Probe.Failure"/>, and the resources one read opens.</summary>
+    public sealed record FailingSource(string Name, int OpensPerRead, Func<Probe, IByteSource> Create)
     {
         public override string ToString() => Name;
     }
 
-    /// <summary>The content behind a source, counting what the source opens, reads and releases to read it.</summary>
-    public sealed class Probe(string text, bool failsAfterTheFirstChunk = false, bool opensWhenLetOpen = false)
+    /// <summary>A factory given a length, which opens one resource per read.</summary>
+    public sealed record StatedLength(string Name, Func<Probe, long, IByteSource> Create)
     {
-        public const string Failure = "the source failed";
-
-        private readonly object gate = new();
-        private readonly List<Task> releases = [];
-        private readonly TaskCompletionSource mayOpen = NewSignal(isSet: !opensWhenLetOpen);
-        private readonly TaskCompletionSource somethingOpened = NewSignal(isSet: false);
-        private int released;
-        private int reads;
-
-        public string Text => text;
-
-        public byte[] Content { get; } = Encoding.UTF8.GetBytes(text);
-
-        public int Opened
-        {
-            get
-            {
-                lock (gate)
-                {
-                    return releases.Count;
-                }
-            }
-        }
-
-        public int Released => Volatile.Read(ref released);
-
-        /// <summary>The reads of the content's streams, also those that fail.</summary>
-        public int Reads => Volatile.Read(ref reads);
-
-        /// <summary>Ends once the first resource is opened.</summary>
-        public Task SomethingOpened => somethingOpened.Task;
-
-        public Task EverythingOpenedIsReleased
-        {
-            get
-            {
-                lock (gate)
-                {
-                    return Task.WhenAll(releases);
-                }
-            }
-        }
-
-        public Stream OpenStream() => OpenStream(Range.All);
-
-        public Stream OpenStream(Range range) => new ContentStream(Content[range], failsAfterTheFirstChunk, Open(), CountRead);
-
-        /// <summary>Opens the content as a network delivers it, once the probe lets it open: a read returns at most <see cref="ChunkSize"/> bytes.</summary>
-        public async Task<Stream> OpenPacketsAsync()
-        {
-            await mayOpen.Task;
-            return new ContentStream(Content, failsAfterTheFirstChunk, Open(), CountRead, ChunkSize);
-        }
-
-        /// <summary>Opens the content once the probe lets it open.</summary>
-        public async Task<Stream> OpenStreamAsync()
-        {
-            await mayOpen.Task;
-            return OpenStream();
-        }
-
-        /// <summary>Opens a lease on the content once the probe lets it open.</summary>
-        public async Task<Result<Lease>> OpenLeaseAsync()
-        {
-            await mayOpen.Task;
-            var content = ByteSource.FromStreamFactory(() => new ContentStream(Content, failsAfterTheFirstChunk, () => { }, CountRead), ChunkSize);
-            return new Lease(content, Open());
-        }
-
-        /// <summary>Lets the factories of a probe built with <c>opensWhenLetOpen</c> open what they wait to open.</summary>
-        public void LetOpen() => mayOpen.SetResult();
-
-        private static TaskCompletionSource NewSignal(bool isSet)
-        {
-            var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (isSet)
-            {
-                signal.SetResult();
-            }
-
-            return signal;
-        }
-
-        private void CountRead() => Interlocked.Increment(ref reads);
-
-        private Action Open()
-        {
-            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var done = 0;
-            lock (gate)
-            {
-                releases.Add(release.Task);
-            }
-
-            somethingOpened.TrySetResult();
-
-            // Counted before the task ends: a release can come from another thread than the one that waits for it.
-            return () =>
-            {
-                if (Interlocked.Exchange(ref done, 1) == 0)
-                {
-                    Interlocked.Increment(ref released);
-                    release.SetResult();
-                }
-            };
-        }
-    }
-
-    /// <summary>A disposable that is not the stream its content is read from.</summary>
-    public sealed class Lease(IByteSource content, Action release) : IDisposable
-    {
-        public IByteSource Content => content;
-
-        public void Dispose() => release();
+        public override string ToString() => Name;
     }
 
     /// <summary>
@@ -414,23 +512,36 @@ public class ByteSourceContractTests
         }
     }
 
-    private sealed class ContentStream(byte[] content, bool failsAfterTheFirstChunk, Action release, Action read, int packetSize = int.MaxValue) : MemoryStream(content, writable: false)
+    /// <summary>An encoder whose every write fails with <see cref="Probe.Failure"/>.</summary>
+    private sealed class FailingEncoder : MemoryStream
     {
-        private int reads;
-
-        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            read();
-            reads++;
-            return failsAfterTheFirstChunk && reads > 1
-                ? ValueTask.FromException<int>(new IOException(Probe.Failure))
-                : base.ReadAsync(buffer[..Math.Min(buffer.Length, packetSize)], cancellationToken);
+            return ValueTask.FromException(new IOException(Probe.Failure));
         }
+    }
 
-        protected override void Dispose(bool disposing)
+    /// <summary>A decoder that reads its input once and then fails with <see cref="Probe.Failure"/>.</summary>
+    private sealed class FailingDecoder(Stream input) : MemoryStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            release();
-            base.Dispose(disposing);
+            await input.ReadAsync(buffer, cancellationToken);
+            throw new IOException(Probe.Failure);
+        }
+    }
+
+    /// <summary>An HTTP server that answers every request with a status and no content, and counts them.</summary>
+    private sealed class Answer(HttpStatusCode status) : HttpMessageHandler
+    {
+        private int requests;
+
+        public int Requests => Volatile.Read(ref requests);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref requests);
+            return Task.FromResult(new HttpResponseMessage(status));
         }
     }
 }

@@ -69,8 +69,8 @@ public class LocalUserStorageTests : IDisposable
         var storage = LocalUserStorage.ForDirectory(root);
         await storage.Save("document", ByteSource.FromString("old"));
 
-        var saved = await storage.Save("document", new ByteSource(Observable.Return(new byte[] { 1, 2, 3 })
-            .Concat(Observable.Throw<byte[]>(new InvalidOperationException("boom")))));
+        var saved = await storage.Save("document", ByteSource.FromObservable(Observable.Return<ReadOnlyMemory<byte>>(new byte[] { 1, 2, 3 })
+            .Concat(Observable.Throw<ReadOnlyMemory<byte>>(new InvalidOperationException("boom")))));
 
         Assert.True(saved.IsFailure);
         var text = await (await storage.Load("document")).Value.Value.ReadAllText();
@@ -125,14 +125,14 @@ public class LocalUserStorageTests : IDisposable
     private static (IByteSource Source, Task Waits) WaitsAfterThreeBytes()
     {
         var waits = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var chunks = Observable.Return(new byte[] { 1, 2, 3 })
-            .Concat(Observable.Create<byte[]>(_ =>
+        var chunks = Observable.Return<ReadOnlyMemory<byte>>(new byte[] { 1, 2, 3 })
+            .Concat(Observable.Create<ReadOnlyMemory<byte>>(_ =>
             {
                 waits.TrySetResult();
                 return Disposable.Empty;
             }));
 
-        return (new ByteSource(chunks), waits.Task);
+        return (ByteSource.FromObservable(chunks), waits.Task);
     }
 
     public void Dispose()

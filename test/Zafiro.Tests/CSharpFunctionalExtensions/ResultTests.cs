@@ -1,4 +1,8 @@
-﻿using System.Reactive.Linq;
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reactive.Linq;
+using System.Reactive.Subjects;
 using System.Threading.Tasks;
 using CSharpFunctionalExtensions;
 using FluentAssertions;
@@ -17,7 +21,7 @@ public class ResultTests
 
         var r = from a in p from b in q select a + b;
 
-        var notifications = new Testing.NotificationBuilder<Result<string>>()
+        var notifications = new NotificationBuilder<Result<string>>()
             .OnNext("1a", 0)
             .OnCompleted(0)
             .Build();
@@ -37,5 +41,36 @@ public class ResultTests
         c.IsSuccess.Should().BeTrue();
         c.Value.HasValue.Should().BeTrue();
         c.Value.Value.Should().Be(2);
+    }
+
+    [Fact]
+    public void ToResult_releases_its_source_before_it_emits_the_failure()
+    {
+        var chunks = new Subject<int>();
+        var released = false;
+        var source = Observable.Create<int>(observer =>
+        {
+            var subscription = chunks.Subscribe(observer);
+            return () =>
+            {
+                subscription.Dispose();
+                released = true;
+            };
+        });
+        var releasedWhenEmitted = new List<bool>();
+        var results = new List<Result<int>>();
+        using var reading = source.ToResult().Subscribe(result =>
+        {
+            releasedWhenEmitted.Add(released);
+            results.Add(result);
+        });
+
+        chunks.OnNext(1);
+        chunks.OnError(new InvalidOperationException("boom"));
+
+        results.Should().HaveCount(2);
+        results[0].Value.Should().Be(1);
+        results[1].Error.Should().Be("boom");
+        releasedWhenEmitted.Should().Equal(false, true);
     }
 }

@@ -10,7 +10,6 @@ Rules of thumb when writing code that uses Zafiro:
 - For file systems code against `IMutableFileSystem`, `IMutableDirectory`, `IMutableFile` (`Zafiro.FileSystem.Mutable`); `IZafiroFileSystem` in `Zafiro.FileSystem.Core` is legacy.
 - `Zafiro.Commands.Command` runs OS processes; MVVM commands are `StoppableCommand` and `EnhancedCommand` in `Zafiro.UI.Commands`.
 - All packages share one version; every merge to master is a release and breaking changes bump the major. Pin versions.
-- `XPath` and `XPathMapper` under `src/` are not built or published.
 
 ## Packages
 

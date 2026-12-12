@@ -15,8 +15,7 @@ others point to it.
   documentation with `git grep`, bounded: `git grep -n -m <n> <pattern> --
   <path>`.
 - Libraries live in `src/<Package>/`, their tests in `test/<Package>.Tests/`
-  (`src/XPath.Tests` is the exception), samples in `samples/` and
-  benchmarks in `benchmarks/`. `Zafiro.sln` at the root holds them all.
+  and benchmarks in `benchmarks/`. `Zafiro.sln` at the root holds them all.
 - Package versions are central (`Directory.Packages.props`); build settings
   are in `Directory.Build.props` and `src/Common.props`.
 - The owner's code that consumes these packages, such as

@@ -79,10 +79,9 @@ More examples live in each package's README, linked in the table above.
 - **Opinionated.** Zafiro is the toolbox of one author and their applications.
   The APIs those applications use are maintained and tested; what none of
   them uses is removed in a major (see the [`Zafiro` README](src/Zafiro/README.md#what-to-expect)).
-- **What is not shipped.** Folders under `src/` that are not in `Zafiro.sln`
-  (`XPath`, `XPathMapper`) are not built, tested or published. The
-  `Zafiro.FileSystem.Sftp` and `Zafiro.FileSystem.Dynamic` packages on NuGet
-  are no longer published: their code was removed.
+- **What is not shipped.** The `Zafiro.FileSystem.Sftp` and
+  `Zafiro.FileSystem.Dynamic` packages on NuGet are no longer published:
+  their code was removed.
 
 ## For AI coding agents
 

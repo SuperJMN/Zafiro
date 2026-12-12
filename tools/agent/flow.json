@@ -1,7 +1,7 @@
 {
   "project": "Zafiro",
   "slug": "zafiro",
-  "gate": "dotnet build Zafiro.sln -c Release --nologo && dotnet test Zafiro.sln -c Release --nologo --no-build",
+  "gate": "dotnet build Zafiro.sln -c Release --nologo && dotnet test Zafiro.sln -c Release --nologo --no-build --blame-hang-timeout 5m --blame-hang-dump-type none",
   "branch": "master",
   "gate_env": {
     "MSBUILDDISABLENODEREUSE": "1"

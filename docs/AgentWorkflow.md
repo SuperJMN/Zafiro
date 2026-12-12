@@ -26,11 +26,14 @@ others point to it.
 ## Testing
 
 - Focused run while developing: `dotnet test test/<Project>/<Project>.csproj
-  --filter "FullyQualifiedName~<Class>"`.
+  --filter "FullyQualifiedName~<Class>" --blame-hang-timeout 60s
+  --blame-hang-dump-type none`. A test that hangs then fails the run within
+  the bound, which names it and writes no dump.
 - The merge gate, which `issue.py` runs and which also gates every release
   (DotnetDeployer.Fleet builds and tests the whole solution on each merge to
-  `master`): `dotnet build Zafiro.sln -c Release --nologo && dotnet test
-  Zafiro.sln -c Release --nologo --no-build`. Test projects run in parallel
+  `master`, without the hang bound): `dotnet build Zafiro.sln -c Release --nologo && dotnet test
+  Zafiro.sln -c Release --nologo --no-build --blame-hang-timeout 5m
+  --blame-hang-dump-type none`. Test projects run in parallel
   there: a test that needs a display, a network, Docker or a given order
   fails the release.
 - Tests use xUnit and FluentAssertions. Write them by Khorikov's principles

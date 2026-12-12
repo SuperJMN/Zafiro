@@ -4,148 +4,84 @@ using CSharpFunctionalExtensions;
 namespace Zafiro.DivineBytes;
 
 /// <summary>
-/// Factory methods for ByteSource related to URIs
-/// These methods extend the existing ByteSource functionality
+/// The entry points that built a byte source from a URI before <see cref="ByteSource.FromUri(Uri, HttpClient)"/>.
+/// Each returns a task that is already complete, and a failure for a string that is not an absolute URI or a URI
+/// that is not an HTTP or HTTPS one. Their source reads as the one of
+/// <see cref="ByteSource.FromUri(Uri, HttpClient)"/> does, one request per read, and the token they take is not
+/// used, since creating it does no I/O: a read is cancelled with its own token.
 /// </summary>
 public static class ByteSourceUriFactoryMethods
 {
-    /// <summary>
-    /// Creates a ByteSource from a URI using a provided HttpClient
-    /// This is the recommended method for applications that use dependency injection
-    /// </summary>
+    internal const string Obsolete = "Use ByteSource.FromUri(uri, httpClient): it returns the source without a task, takes the HttpClient of the application and no token (a read is cancelled with its own). This member is removed in the next major version.";
+
+    /// <summary>The client of the entry points that take none: one for the process, instead of one per read.</summary>
+    private static readonly HttpClient SharedClient = new();
+
+    /// <summary>Creates a source over the content of an HTTP or HTTPS URI, as <see cref="ByteSource.FromUri(Uri, HttpClient)"/> does.</summary>
     /// <param name="uri">The URI from which to obtain the content</param>
-    /// <param name="httpClient">The HttpClient to use for the download</param>
-    /// <param name="cancellationToken">Cancellation token</param>
-    /// <remarks>The source is the one of <see cref="HttpUriContentProvider.GetByteSourceAsync(Uri, CancellationToken)"/>: creating it sends nothing, each read sends its own request and fails, naming the URI, when the download does.</remarks>
-    /// <returns>A Result with the ByteSource if the operation is successful</returns>
-    public static async Task<Result<IByteSource>> FromUri(
+    /// <param name="httpClient">The HttpClient that sends the request of each read</param>
+    /// <param name="cancellationToken">Not used.</param>
+    /// <returns>The source, or a failure when <paramref name="uri"/> is not an absolute HTTP or HTTPS URI.</returns>
+    [Obsolete(Obsolete)]
+    public static Task<Result<IByteSource>> FromUri(
         Uri uri,
         HttpClient httpClient,
         CancellationToken cancellationToken = default)
     {
-        var contentProvider = new HttpUriContentProvider(httpClient);
-        return await contentProvider.GetByteSourceAsync(uri, cancellationToken);
+        return Task.FromResult(Checked(uri, httpClient));
     }
 
-    /// <summary>
-    /// Creates a ByteSource from a URI string using a provided HttpClient
-    /// This is the recommended method for applications that use dependency injection
-    /// </summary>
+    /// <summary>Creates a source over the content of an HTTP or HTTPS URI, as <see cref="ByteSource.FromUri(string, HttpClient)"/> does.</summary>
     /// <param name="uriString">The URI string from which to obtain the content</param>
-    /// <param name="httpClient">The HttpClient to use for the download</param>
-    /// <param name="cancellationToken">Cancellation token</param>
-    /// <remarks>The source is the one of <see cref="HttpUriContentProvider.GetByteSourceAsync(Uri, CancellationToken)"/>: creating it sends nothing, each read sends its own request and fails, naming the URI, when the download does.</remarks>
-    /// <returns>A Result with the ByteSource if the operation is successful</returns>
-    public static async Task<Result<IByteSource>> FromUri(
+    /// <param name="httpClient">The HttpClient that sends the request of each read</param>
+    /// <param name="cancellationToken">Not used.</param>
+    /// <returns>The source, or a failure when <paramref name="uriString"/> is not an absolute HTTP or HTTPS URI.</returns>
+    [Obsolete(Obsolete)]
+    public static Task<Result<IByteSource>> FromUri(
         this string uriString,
         HttpClient httpClient,
         CancellationToken cancellationToken = default)
     {
-        if (!Uri.TryCreate(uriString, UriKind.Absolute, out var uri))
-        {
-            return Result.Failure<IByteSource>($"Invalid URI: {uriString}");
-        }
-
-        return await FromUri(uri, httpClient, cancellationToken);
+        return Task.FromResult(HttpByteSource.Parse(uriString).Bind(uri => Checked(uri, httpClient)));
     }
 
     /// <summary>
-    /// Creates a ByteSource from a URI with internal HttpClient
-    /// NOTE: Creates an internal HttpClient for simple cases and occasional use
-    /// For production applications, prefer using FromUriAsync(uri, httpClient)
+    /// Creates a source over the content of an HTTP or HTTPS URI, as <see cref="ByteSource.FromUri(Uri, HttpClient)"/>
+    /// does, with an <see cref="HttpClient"/> that every source of this method shares, which has none of the
+    /// handlers or the proxy of the application.
     /// </summary>
     /// <param name="uri">The URI from which to obtain the content</param>
-    /// <param name="cancellationToken">Cancellation token</param>
-    /// <returns>A Result with the ByteSource if the operation is successful</returns>
+    /// <param name="cancellationToken">Not used.</param>
+    /// <returns>The source, or a failure when <paramref name="uri"/> is not an absolute HTTP or HTTPS URI.</returns>
+    [Obsolete(Obsolete)]
     public static Task<Result<IByteSource>> FromUri(
         this Uri uri,
         CancellationToken cancellationToken = default)
     {
-        return Task.FromResult(HttpByteSource.Supports(uri).Map(supported => ByteSource.FromAsyncStreamFactory(async () =>
-        {
-            // A client per subscription, which the stream disposes with the response.
-            var httpClient = new HttpClient();
-            try
-            {
-                var responseStream = await HttpByteSource.Open(httpClient, supported, cancellationToken).ConfigureAwait(false);
-                return (Stream)new HttpClientOwningStream(responseStream, httpClient);
-            }
-            catch
-            {
-                httpClient.Dispose();
-                throw;
-            }
-        })));
+        return FromUri(uri, SharedClient, cancellationToken);
     }
 
-    /// <summary>
-    /// Creates a ByteSource from a URI string with internal HttpClient
-    /// NOTE: Creates an internal HttpClient for simple cases and occasional use
-    /// For production applications, prefer using FromUriAsync(uriString, httpClient)
-    /// </summary>
+    /// <inheritdoc cref="FromUri(Uri, CancellationToken)" path="/summary" />
     /// <param name="uriString">The URI string from which to obtain the content</param>
-    /// <param name="cancellationToken">Cancellation token</param>
-    /// <returns>A Result with the ByteSource if the operation is successful</returns>
-    public static async Task<Result<IByteSource>> FromUri(
+    /// <param name="cancellationToken">Not used.</param>
+    /// <returns>The source, or a failure when <paramref name="uriString"/> is not an absolute HTTP or HTTPS URI.</returns>
+    [Obsolete(Obsolete)]
+    public static Task<Result<IByteSource>> FromUri(
         string uriString,
         CancellationToken cancellationToken = default)
     {
-        if (!Uri.TryCreate(uriString, UriKind.Absolute, out var uri))
-        {
-            return Result.Failure<IByteSource>($"Invalid URI: {uriString}");
-        }
-
-        return await FromUri(uri, cancellationToken);
+        return FromUri(uriString, SharedClient, cancellationToken);
     }
 
     /// <summary>
-    /// Stream wrapper that manages the HttpClient in addition to the HttpResponseMessageStream
+    /// The source of every obsolete entry point. A URI that <see cref="ByteSource.FromUri(Uri, HttpClient)"/> would
+    /// give a failing source for is a failure here, at creation, and the source is the one over
+    /// <see cref="IByteSource.Bytes"/>, which the terminals over it wait for when a read is cancelled, as they did.
     /// </summary>
-    private class HttpClientOwningStream : Stream
+    internal static Result<IByteSource> Checked(Uri uri, HttpClient client)
     {
-        private readonly Stream innerStream;
-        private readonly HttpClient httpClient;
+        ArgumentNullException.ThrowIfNull(client);
 
-        public HttpClientOwningStream(Stream innerStream, HttpClient httpClient)
-        {
-            this.innerStream = innerStream;
-            this.httpClient = httpClient;
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            innerStream.Dispose();
-            httpClient.Dispose();
-            base.Dispose(disposing);
-        }
-
-        public override async ValueTask DisposeAsync()
-        {
-            await innerStream.DisposeAsync();
-            httpClient.Dispose();
-            await base.DisposeAsync();
-        }
-
-        // Delegate all properties and methods to the inner stream
-        public override bool CanRead => innerStream.CanRead;
-        public override bool CanSeek => innerStream.CanSeek;
-        public override bool CanWrite => innerStream.CanWrite;
-        public override long Length => innerStream.Length;
-        public override long Position
-        {
-            get => innerStream.Position;
-            set => innerStream.Position = value;
-        }
-
-        public override void Flush() => innerStream.Flush();
-        public override Task FlushAsync(CancellationToken cancellationToken) => innerStream.FlushAsync(cancellationToken);
-        public override int Read(byte[] buffer, int offset, int count) => innerStream.Read(buffer, offset, count);
-        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => innerStream.ReadAsync(buffer, offset, count, cancellationToken);
-        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => innerStream.ReadAsync(buffer, cancellationToken);
-        public override long Seek(long offset, SeekOrigin origin) => innerStream.Seek(offset, origin);
-        public override void SetLength(long value) => innerStream.SetLength(value);
-        public override void Write(byte[] buffer, int offset, int count) => innerStream.Write(buffer, offset, count);
-        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => innerStream.WriteAsync(buffer, offset, count, cancellationToken);
-        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) => innerStream.WriteAsync(buffer, cancellationToken);
+        return HttpByteSource.Supports(uri).Map(supported => HttpByteSource.Create(supported, client));
     }
 }

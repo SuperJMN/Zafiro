@@ -34,9 +34,11 @@ IByteSource bytes = ByteSource.FromBytes(new byte[] { 1, 2, 3 });
 IByteSource file  = ByteSource.FromStreamFactory(() => File.OpenRead(path)); // opens the file on each read
 IByteSource both  = ByteSource.Concat(text, file);
 
-// From a URL: each read sends its own request and returns a failed download as its Result;
-// the Result of FromUri reports only an unsupported scheme
-Result<IByteSource> download = await ByteSourceUriFactoryMethods.FromUri(new Uri(url), httpClient);
+// From a URL, with the application's HttpClient: creating it sends nothing, and each read sends
+// its own request and returns a failed download as its Result
+IByteSource download = ByteSource.FromUri(new Uri(url), httpClient);
+// From a string: the Result reports only a string that is not an absolute URI
+Result<IByteSource> parsed = ByteSource.FromUri(url, httpClient);
 ```
 
 A source also has `Chunks`, an `IAsyncEnumerable<ReadOnlyMemory<byte>>` that is

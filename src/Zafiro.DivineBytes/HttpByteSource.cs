@@ -4,7 +4,7 @@ using Zafiro;
 
 namespace Zafiro.DivineBytes;
 
-/// <summary>The byte sources over the content of an HTTP or HTTPS URI.</summary>
+/// <summary>What the byte sources over the content of an HTTP or HTTPS URI decide about a URI, and their request.</summary>
 internal static class HttpByteSource
 {
     /// <summary>Checks, without any I/O, that the URI is an absolute one these sources can download.</summary>
@@ -22,10 +22,21 @@ internal static class HttpByteSource
             : Result.Failure<Uri>($"Unsupported URI scheme: {uri.Scheme}. Only HTTP and HTTPS are supported.");
     }
 
+    /// <summary>Reads, without any I/O, a string as an absolute URI.</summary>
+    public static Result<Uri> Parse(string uri)
+    {
+        return Uri.TryCreate(uri, UriKind.Absolute, out var parsed)
+            ? Result.Success(parsed)
+            : Result.Failure<Uri>($"Invalid URI: {uri}");
+    }
+
     /// <summary>
-    /// A cold source over the content of <paramref name="uri"/>: each subscription sends its own request with
+    /// The source of the obsolete entry points, over <see cref="IByteSource.Bytes"/>: a cold source over the
+    /// content of <paramref name="uri"/>, whose every subscription sends its own request with
     /// <paramref name="client"/>, which it cancels if it is disposed first, and disposes the response when it
     /// completes, fails or is disposed. Its length is unknown, since it is known only once a request is answered.
+    /// The source of <see cref="Pull.ByteSource.FromUri(Uri, HttpClient)"/> is the same one over
+    /// <see cref="IByteSource.Chunks"/>.
     /// </summary>
     public static IByteSource Create(Uri uri, HttpClient client)
     {

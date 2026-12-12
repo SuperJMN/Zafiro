@@ -4,8 +4,10 @@ using CSharpFunctionalExtensions;
 namespace Zafiro.DivineBytes;
 
 /// <summary>
-/// HTTP URI content provider implementation that uses HttpClient to download content from HTTP/HTTPS URIs
+/// The <see cref="IUriContentProvider"/> of HTTP and HTTPS URIs, which creates its sources with its
+/// <see cref="HttpClient"/>, as <see cref="ByteSource.FromUri(Uri, HttpClient)"/> does with the one it is given.
 /// </summary>
+[Obsolete(ByteSourceUriFactoryMethods.Obsolete)]
 public class HttpUriContentProvider : IUriContentProvider, IDisposable
 {
     private readonly HttpClient httpClient;
@@ -31,18 +33,12 @@ public class HttpUriContentProvider : IUriContentProvider, IDisposable
     }
 
     /// <summary>
-    /// Creates a source over the content of an HTTP or HTTPS URI. Creating it sends nothing: each subscription
-    /// sends its own request with this provider's <see cref="HttpClient"/> and streams the response body, as the
-    /// contract of <see cref="IByteSource"/> says.
+    /// Creates a source over the content of an HTTP or HTTPS URI: creating it sends nothing, and each read sends
+    /// its own request with this provider's <see cref="HttpClient"/>.
     /// </summary>
     /// <remarks>
-    /// A network error or a status that is not a success fails the read (<c>OnError</c> of the subscription, a
-    /// failed <c>Result</c> of <c>ReadAll</c> or <c>WriteTo</c>) with a message that names the URI. Cancelling the
-    /// token of the read, or disposing its subscription, cancels the request in flight, and the response is disposed
-    /// when the subscription completes, fails or is disposed, or once it arrives if the subscription was disposed
-    /// before. <see cref="IByteSource.Length"/> is empty, since the
-    /// length is known only once a request is answered. The source reads with this provider's client: a provider
-    /// built without one disposes it with itself, after which its sources fail when they are read.
+    /// The source reads with this provider's client: a provider built without one disposes it with itself, after
+    /// which its sources fail when they are read.
     /// </remarks>
     /// <param name="uri">The HTTP or HTTPS URI of the content.</param>
     /// <param name="cancellationToken">Not used: creating the source does no I/O. Cancel a read with the token of that read.</param>
@@ -50,7 +46,7 @@ public class HttpUriContentProvider : IUriContentProvider, IDisposable
     /// <exception cref="ArgumentNullException"><paramref name="uri"/> is null.</exception>
     public Task<Result<IByteSource>> GetByteSourceAsync(Uri uri, CancellationToken cancellationToken = default)
     {
-        return Task.FromResult(HttpByteSource.Supports(uri).Map(supported => HttpByteSource.Create(supported, httpClient)));
+        return Task.FromResult(ByteSourceUriFactoryMethods.Checked(uri, httpClient));
     }
 
     public void Dispose()

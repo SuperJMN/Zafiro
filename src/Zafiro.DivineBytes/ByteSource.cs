@@ -1,3 +1,4 @@
+using System.Net.Http;
 using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
@@ -495,6 +496,46 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     public static IByteSource FromLines(IAsyncEnumerable<string> lines, Encoding? encoding = null, string newLine = "\n")
     {
         return Pull.ByteSource.FromLines(lines, encoding, newLine);
+    }
+
+    /// <summary>
+    /// Creates a source over the content of an HTTP or HTTPS URI: the one way to build a source from a URI. Creating
+    /// it does no I/O, so there is no task to await and no token to give. A read sends one GET with
+    /// <paramref name="client"/> and reads the body of the response, which it disposes when the read ends by any
+    /// path. The source has no length, since it is known only once a request is answered.
+    /// </summary>
+    /// <remarks>
+    /// A request that fails and a status that is not a success fail the read with a message that names the URI, and
+    /// a URI that is not an absolute HTTP or HTTPS one fails it without a request. A read is cancelled with its own
+    /// token (the one given to <c>ReadAll</c> or <c>WriteTo</c>, or to the enumeration of
+    /// <see cref="IByteSource.Chunks"/>), which cancels the request in flight.
+    /// <para><inheritdoc cref="FromChunks" path="/remarks/node()" /></para>
+    /// </remarks>
+    /// <param name="uri">The address of the content.</param>
+    /// <param name="client">The client that sends the request of each read, with the handlers, the proxy and the pooling of the application. The source does not dispose it.</param>
+    public static IByteSource FromUri(Uri uri, HttpClient client)
+    {
+        return Pull.ByteSource.FromUri(uri, client);
+    }
+
+    /// <summary>
+    /// Creates the source of <see cref="FromUri(Uri, HttpClient)"/> over the URI that <paramref name="uri"/> writes.
+    /// Nothing is sent to tell whether it is one.
+    /// </summary>
+    /// <remarks><inheritdoc cref="FromUri(Uri, HttpClient)" path="/remarks/node()" /></remarks>
+    /// <param name="uri">
+    /// The address of the content, as an absolute URI. <see cref="Uri.TryCreate(string, UriKind, out Uri)"/> tells
+    /// whether it is one, so a rooted path such as <c>/content</c> is a file URI on Unix, whose reads fail, and
+    /// not a URI on Windows.
+    /// </param>
+    /// <param name="client">The client that sends the request of each read. The source does not dispose it.</param>
+    /// <returns>
+    /// The source, or a failure when <paramref name="uri"/> is not an absolute URI. This is the only failure of the
+    /// result: a URI of a scheme that is not HTTP or HTTPS gives a source whose reads fail.
+    /// </returns>
+    public static Result<IByteSource> FromUri(string uri, HttpClient client)
+    {
+        return Pull.ByteSource.FromUri(uri, client);
     }
 
     /// <summary>Creates a source whose every read fails with <paramref name="error"/>. It has no length.</summary>

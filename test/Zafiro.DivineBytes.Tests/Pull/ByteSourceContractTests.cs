@@ -57,7 +57,8 @@ public class ByteSourceContractTests
         new("FromStreamFactory with a length", 1, true, probe => ByteSource.FromStreamFactory(probe.OpenStream, probe.Content.LongLength, Probe.ChunkSize)),
         new("FromAsyncStreamFactory", 1, false, probe => ByteSource.FromAsyncStreamFactory(probe.OpenStreamAsync, chunkSize: Probe.ChunkSize), OpensInATask: true),
         new("FromAsyncStreamFactory with a length", 1, true, probe => ByteSource.FromAsyncStreamFactory(probe.OpenStreamAsync, probe.Content.LongLength, Probe.ChunkSize), OpensInATask: true),
-        new("FromUri", 1, false, probe => ByteSource.FromUri(Address, new HttpClient(new Server(probe))), OpensInATask: true),
+        new("FromUri", 1, false, probe => DivineBytes.ByteSource.FromUri(Address, new HttpClient(new Server(probe))), OpensInATask: true),
+        new("FromUri of a string", 1, false, probe => DivineBytes.ByteSource.FromUri(Address.ToString(), new HttpClient(new Server(probe))).Value, OpensInATask: true),
         new("FromWriter", 1, false, probe => ByteSource.FromWriter(probe.Write), OpensInATask: true),
         new("FromWriter with synchronous writes", 1, false, probe => ByteSource.FromWriter(probe.WriteSynchronously), OpensInATask: true),
         new("FromWriter with a length", 1, true, probe => ByteSource.FromWriter(probe.Write, probe.Content.LongLength), OpensInATask: true),
@@ -416,21 +417,52 @@ public class ByteSourceContractTests
     [Fact]
     public async Task FromUri_fails_the_read_when_the_request_fails_naming_the_uri()
     {
-        var source = ByteSource.FromUri(Address, new HttpClient(new Answer(HttpStatusCode.NotFound)));
+        var source = DivineBytes.ByteSource.FromUri(Address, new HttpClient(new Answer(HttpStatusCode.NotFound)));
 
         var failure = await Reads.Failure(source);
 
         Assert.Contains(Address.ToString(), failure?.Message);
     }
 
-    [Fact]
-    public async Task FromUri_fails_the_read_of_a_uri_that_is_not_http()
+    [Theory]
+    [InlineData("ftp://example.com/content")]
+    [InlineData("file:///tmp/content")]
+    [InlineData("/content")]
+    public async Task FromUri_fails_the_read_of_a_uri_that_is_not_http_without_a_request(string uri)
     {
-        var source = ByteSource.FromUri(new Uri("ftp://example.com/content"), new HttpClient(new Answer(HttpStatusCode.OK)));
+        var server = new Answer(HttpStatusCode.OK);
+        var source = DivineBytes.ByteSource.FromUri(new Uri(uri, UriKind.RelativeOrAbsolute), new HttpClient(server));
 
         var failure = await Reads.Failure(source);
 
-        Assert.Contains("Unsupported URI scheme", failure?.Message);
+        Assert.Contains("Unsupported URI", failure?.Message);
+        Assert.Equal(0, server.Requests);
+    }
+
+    [Fact]
+    public async Task FromUri_of_a_string_with_another_scheme_fails_the_read_without_a_request()
+    {
+        var server = new Answer(HttpStatusCode.OK);
+        var source = DivineBytes.ByteSource.FromUri("ftp://example.com/content", new HttpClient(server));
+
+        var read = await source.Value.ReadAll().WaitAsync(Guard);
+
+        Assert.Contains("Unsupported URI scheme", read.Error);
+        Assert.Equal(0, server.Requests);
+    }
+
+    [Theory]
+    [InlineData("not a uri")]
+    [InlineData("relative/content")]
+    [InlineData("")]
+    public void FromUri_of_a_string_that_is_not_an_absolute_uri_is_a_failure_without_a_request(string uri)
+    {
+        var server = new Answer(HttpStatusCode.OK);
+
+        var source = DivineBytes.ByteSource.FromUri(uri, new HttpClient(server));
+
+        Assert.Contains("Invalid URI", source.Error);
+        Assert.Equal(0, server.Requests);
     }
 
     private static IByteSource StreamSource(Probe probe) => ByteSource.FromStreamFactory(probe.OpenStream, chunkSize: Probe.ChunkSize);
@@ -499,11 +531,16 @@ public class ByteSourceContractTests
         }
     }
 
-    /// <summary>An HTTP server that answers every request with a status and no content.</summary>
+    /// <summary>An HTTP server that answers every request with a status and no content, and counts them.</summary>
     private sealed class Answer(HttpStatusCode status) : HttpMessageHandler
     {
+        private int requests;
+
+        public int Requests => Volatile.Read(ref requests);
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            Interlocked.Increment(ref requests);
             return Task.FromResult(new HttpResponseMessage(status));
         }
     }

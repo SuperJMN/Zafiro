@@ -50,8 +50,10 @@ public class ByteSourceContractTests
             probe.OpenLeaseAsync,
             lease => lease.Content,
             Maybe.From(probe.Content.LongLength)), OpensInATask: true),
+#pragma warning disable CS0618 // The obsolete URI entry points keep working until they are removed
         new("HttpUriContentProvider", 1, false, probe => new HttpUriContentProvider(new HttpClient(new Server(probe)))
             .GetByteSourceAsync(new Uri("http://example.com/content")).GetAwaiter().GetResult().Value, OpensInATask: true),
+#pragma warning restore CS0618
     ];
 
     public static TheoryData<Factory> FactoriesThatOpenInATask => new(AllFactories.Where(factory => factory.OpensInATask));

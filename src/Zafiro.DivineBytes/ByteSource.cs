@@ -13,7 +13,8 @@ namespace Zafiro.DivineBytes;
 /// Every source meets the contract of <see cref="IByteSource"/> on <see cref="IByteSource.Chunks"/>: creating it
 /// does no work, asking for an enumerator does none either, every enumeration is a new read, and
 /// <c>DisposeAsync</c> of the enumerator completes once what the read acquired is released. A failed read throws
-/// from <c>MoveNextAsync</c>. No source yields an empty chunk, and none writes a chunk again once it has yielded it.
+/// from <c>MoveNextAsync</c>: a <see cref="ByteSourceException"/> for a failed <see cref="Result"/> a factory was
+/// given, and what a stream or a delegate threw otherwise. No source yields an empty chunk, and none writes a chunk again once it has yielded it.
 /// </remarks>
 public static partial class ByteSource
 {

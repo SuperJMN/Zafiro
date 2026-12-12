@@ -51,7 +51,13 @@ them. The XML documentation of `IByteSource` states them in full.
 6. **Errors.** A failed read throws from `MoveNextAsync`. Creating a source
    throws only for an invalid argument, such as a null delegate. The operations
    that return a `Result`, such as `ReadAll` and `WriteTo`, turn a failed read
-   into a failure.
+   into a failure. A failure that did not begin as an exception (a failed
+   `Result` given to a factory, or a rule of the library that the read broke,
+   such as a stated length or a `Timeout`) throws a `ByteSourceException`,
+   which holds the error as a value in `Error`: those operations fail with
+   that error, told by the type of the exception and never by its message.
+   Any other exception, such as an `IOException` of a stream, crosses the
+   source as it is, and those operations fail with its message.
 7. **Release timing.** `DisposeAsync` of the enumerator completes when what the
    read acquired is released, so leaving an `await foreach` means released. The
    operations that return a `Result` deliver it, also on failure or
@@ -91,7 +97,8 @@ the token of the read. Both take an optional `length`, which every read checks
 
 When the content is decided only at the time of the read, or needs a resource
 per read, these factories pass the token of the read and turn a failed `Result`
-into a failed read:
+into a failed read, which throws a `ByteSourceException` with the error of that
+`Result`:
 
 ```csharp
 using CSharpFunctionalExtensions;
@@ -266,14 +273,17 @@ await foreach (string line in source.Lines())              // UTF-8 unless you p
   at most, and disposing it ends the read and releases the source. `ReadAsync`
   does not block; `Read` blocks the caller, and does not deadlock on a thread
   with a synchronization context, such as a UI thread. A failed read throws
-  from the read of the stream that reaches it, and from every read after it.
+  from the read of the stream that reaches it, and from every read after it:
+  what the read threw, or, for a `ByteSourceException`, an `IOException` that
+  has it as its `InnerException`, as the reader of a stream expects.
   The token of a `ReadAsync` cancels the read of the source while it waits for
   a chunk: the stream cannot be read after that, and every later read throws.
   A `Timeout` in front of it fails the read the same way. There is no seekable
   stream: for one, `new MemoryStream(bytes)` over the value of `ReadAll()`.
 - **`Lines()`** splits as `StreamReader` does (`\n`, `\r\n` or a lone `\r`),
   reading the source as the lines are asked for. A failed read throws from the
-  `await foreach`, and the token of the enumeration (`WithCancellation`)
+  `await foreach` what the read threw, a `ByteSourceException` for a failure of
+  the library, and the token of the enumeration (`WithCancellation`)
   cancels the read; either way, and when the loop stops early, the source is
   released before the loop ends.
 
@@ -340,7 +350,8 @@ await reported.WriteTo(Stream.Null);
 
 - **`ToObservable()`** is cold. It asks for the next chunk when `OnNext`
   returns, so a synchronous observer sets the pace. A failed read is an
-  `OnError`, which arrives once the read has released what it acquired;
+  `OnError` with what the read threw (a `ByteSourceException` for a failure of
+  the library), which arrives once the read has released what it acquired;
   disposing the subscription does not wait for that release. The read runs on
   the thread pool.
 - **`ByteSource.FromObservable`** takes a cold observable whose every
@@ -361,6 +372,8 @@ one read: `GetAsyncEnumerator` does no work, the token of the enumeration
 
 - `ByteSource.FromChunks(ct => ...)` builds a source over an async iterator,
   which gets the clauses of the contract from `await using` and `finally`.
+- To fail a read with an error, throw `new ByteSourceException(error)` from
+  the iterator: the terminals return that error as it is (clause 6).
 - `Pipe.Create(source => ...)` and `Sink.Fold` or `Sink.FromReader` make a pipe
   and a sink of your own.
 - A decorator forwards `Chunks` and `Length` to the source it wraps, as

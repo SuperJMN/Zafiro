@@ -22,7 +22,9 @@ public static class ByteSourcePipelineExtensions
 
     /// <summary>
     /// Reads <paramref name="source"/> once into <paramref name="sink"/> and gives the value of the sink. A read
-    /// or a sink that fails and a cancellation are failed results, never exceptions.
+    /// or a sink that fails and a cancellation are failed results, never exceptions: a read that threw a
+    /// <see cref="ByteSourceException"/> fails with the error it holds, and one that threw another exception with
+    /// its message.
     /// </summary>
     /// <remarks>
     /// The task ends once the read has ended and what it acquired is released, also when it fails or is cancelled,

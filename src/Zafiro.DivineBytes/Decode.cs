@@ -30,7 +30,7 @@ public sealed partial class Pipe
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(chunkSize);
 
         return new Pipe(source => ByteSource.Using(
-            cancellationToken => Task.FromResult(Result.Success(new ChunkStream(source, cancellationToken))),
+            cancellationToken => Task.FromResult(Result.Success(new ChunkStream(source, cancellationToken, static exception => exception))),
             input => ByteSource.FromStreamFactory(
                 () => decoder(input) ?? throw new InvalidOperationException("The decoder of the pipe returned no stream."),
                 chunkSize: chunkSize)));

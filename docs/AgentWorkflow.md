@@ -31,7 +31,7 @@ others point to it.
   the bound, which names it and writes no dump.
 - The merge gate, which `issue.py` runs and which also gates every release
   (DotnetDeployer.Fleet builds and tests the whole solution on each merge to
-  `master`): `dotnet build Zafiro.sln -c Release --nologo && dotnet test
+  `master`, without the hang bound): `dotnet build Zafiro.sln -c Release --nologo && dotnet test
   Zafiro.sln -c Release --nologo --no-build --blame-hang-timeout 5m
   --blame-hang-dump-type none`. Test projects run in parallel
   there: a test that needs a display, a network, Docker or a given order

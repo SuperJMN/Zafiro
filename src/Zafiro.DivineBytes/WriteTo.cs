@@ -86,7 +86,7 @@ public static partial class Sink
                 return Result.Failure<Unit>(created.Error);
             }
 
-            var committed = await created.Value.Commit().ConfigureAwait(false);
+            var committed = await created.Value.CommitAsync().ConfigureAwait(false);
             return committed.Map(() => Unit.Default);
         }
 
@@ -98,7 +98,7 @@ public static partial class Sink
                 return;
             }
 
-            var abandoned = await created.Value.Abandon().ConfigureAwait(false);
+            var abandoned = await created.Value.AbandonAsync().ConfigureAwait(false);
             if (abandoned.IsFailure)
             {
                 throw ReadFailure.Because(abandoned.Error);
@@ -186,77 +186,5 @@ public static partial class ByteSourceExtensions
         return WithoutValue(source.Run(sink, cancellationToken));
 
         static async Task<Result> WithoutValue(Task<Result<Unit>> running) => await running.ConfigureAwait(false);
-    }
-}
-
-/// <summary>
-/// The replacement of a file by a temporary one that is moved over it once it is whole (#143): what
-/// <c>WriteTo</c> a path and <see cref="Sink.ToFile(string)"/> write to.
-/// </summary>
-internal sealed class FileReplacement
-{
-    public static readonly IFileSystem LocalDisk = new global::System.IO.Abstractions.FileSystem();
-
-    private readonly IFileSystem fileSystem;
-    private readonly string path;
-    private readonly string temporary;
-
-    private FileReplacement(IFileSystem fileSystem, string path, string temporary, Stream stream)
-    {
-        this.fileSystem = fileSystem;
-        this.path = path;
-        this.temporary = temporary;
-        Stream = stream;
-    }
-
-    /// <summary>The temporary file, open for writing.</summary>
-    public Stream Stream { get; }
-
-    /// <summary>
-    /// Creates the missing parents of <paramref name="path"/> and of the temporary file, and the temporary file:
-    /// <c>.&lt;random&gt;.tmp</c> in <paramref name="temporaryDirectory"/>, or in the destination's directory.
-    /// </summary>
-    public static Result<FileReplacement> Create(IFileSystem fileSystem, string path, Maybe<string> temporaryDirectory)
-    {
-        // The temporary name does not grow with the destination's, so any name the destination may have fits.
-        var directory = fileSystem.Path.GetDirectoryName(path);
-        var temporaryParent = temporaryDirectory.GetValueOrDefault(directory ?? string.Empty);
-        var temporary = fileSystem.Path.Combine(temporaryParent, $".{fileSystem.Path.GetRandomFileName()}.tmp");
-
-        return Result.Try(() =>
-        {
-            foreach (var parent in new[] { directory, temporaryParent }.Where(parent => !string.IsNullOrWhiteSpace(parent)))
-            {
-                fileSystem.Directory.CreateDirectory(parent!);
-            }
-
-            var stream = fileSystem.FileStream.New(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            return new FileReplacement(fileSystem, path, temporary, stream);
-        });
-    }
-
-    /// <summary>
-    /// Closes the temporary file and moves it over the destination. When either fails, the temporary file is
-    /// deleted, and a failure to delete it is added to the error.
-    /// </summary>
-    public async Task<Result> Commit()
-    {
-        var closed = await Result.Try(async () => await Stream.DisposeAsync().ConfigureAwait(false)).ConfigureAwait(false);
-        var moved = closed.Bind(() => Result.Try(() => fileSystem.File.Move(temporary, path, overwrite: true)));
-        return moved.IsSuccess ? moved : await Abandon(moved.Error).ConfigureAwait(false);
-    }
-
-    /// <summary>Closes and deletes the temporary file, leaving the destination as it was; fails when it cannot be deleted.</summary>
-    public async Task<Result> Abandon()
-    {
-        await Result.Try(async () => await Stream.DisposeAsync().ConfigureAwait(false)).ConfigureAwait(false);
-        return Result.Try(() => fileSystem.File.Delete(temporary), error => $"the temporary file {temporary} could not be deleted: {error}");
-    }
-
-    /// <summary><see cref="Abandon()"/> after <paramref name="error"/>: that failure, with a failure to delete added to it.</summary>
-    public async Task<Result> Abandon(string error)
-    {
-        var abandoned = await Abandon().ConfigureAwait(false);
-        return Result.Failure(abandoned.IsSuccess ? error : $"{error} ({abandoned.Error})");
     }
 }

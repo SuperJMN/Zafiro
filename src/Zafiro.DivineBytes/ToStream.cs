@@ -7,7 +7,9 @@ public static partial class ByteSourceExtensions
     /// <summary>
     /// The synchronous bridge: a read-only stream over one read of the source, which it reads only as the stream is
     /// read, one chunk ahead at most. Disposing it ends the read and releases the source. A failed read throws from
-    /// the read of the stream that reaches it, and from every read after it.
+    /// the read of the stream that reaches it, and from every read after it: what the read threw, or, for a failure
+    /// of the library (a <see cref="ByteSourceException"/>), an <see cref="IOException"/> that has it as its
+    /// <see cref="Exception.InnerException"/>.
     /// </summary>
     /// <remarks>
     /// The stream cannot seek and has no length. <c>ReadAsync</c> does not block; the synchronous <c>Read</c>
@@ -22,14 +24,15 @@ public static partial class ByteSourceExtensions
     {
         ArgumentNullException.ThrowIfNull(source);
 
-        return new ChunkStream(source, CancellationToken.None);
+        return new ChunkStream(source, CancellationToken.None, ReadFailure.InAStream);
     }
 }
 
 /// <summary>
 /// A read-only stream over one read of a source, which it reads only as it is read: it asks for the next chunk
 /// once it has handed on the one before, so it holds one chunk at most. Disposing it ends the read and releases the
-/// source. A failed read throws from the read of the stream that reaches it, and again from every later read.
+/// source. A failed read throws from the read of the stream that reaches it, and again from every later read, what
+/// the edge that built the stream makes of the exception of the read.
 /// </summary>
 /// <remarks>
 /// <see cref="ReadAsync(Memory{byte}, CancellationToken)"/> does not block, and its token cancels the read of the
@@ -40,6 +43,7 @@ internal sealed class ChunkStream : Stream
 {
     private readonly IByteSource source;
     private readonly CancellationTokenSource reading;
+    private readonly Func<Exception, Exception> thrown;
     private IAsyncEnumerator<ReadOnlyMemory<byte>>? chunks;
     private ReadOnlyMemory<byte> rest;
     private ExceptionDispatchInfo? failure;
@@ -48,9 +52,15 @@ internal sealed class ChunkStream : Stream
 
     /// <param name="source">The source to read.</param>
     /// <param name="readCancellation">Cancels the read of the source, as the token of a read does.</param>
-    public ChunkStream(IByteSource source, CancellationToken readCancellation)
+    /// <param name="thrown">
+    /// The exception the stream throws for the one a failed read threw, in the idiom of whoever reads the stream:
+    /// <see cref="ReadFailure.InAStream"/> for a reader of streams, the exception itself for a reader inside the
+    /// carrier.
+    /// </param>
+    public ChunkStream(IByteSource source, CancellationToken readCancellation, Func<Exception, Exception> thrown)
     {
         this.source = source;
+        this.thrown = thrown;
         reading = CancellationTokenSource.CreateLinkedTokenSource(readCancellation);
     }
 
@@ -149,7 +159,7 @@ internal sealed class ChunkStream : Stream
             catch (Exception exception)
             {
                 // A read that threw cannot go on, and its enumerator would say it ended: every later read throws.
-                failure = ExceptionDispatchInfo.Capture(cancellationToken.IsCancellationRequested ? new OperationCanceledException(cancellationToken) : exception);
+                failure = ExceptionDispatchInfo.Capture(cancellationToken.IsCancellationRequested ? new OperationCanceledException(cancellationToken) : thrown(exception));
                 failure.Throw();
                 throw;
             }
@@ -210,6 +220,11 @@ internal sealed class ChunkStream : Stream
             {
                 await chunks.DisposeAsync().ConfigureAwait(false);
             }
+        }
+        catch (Exception exception) when (thrown(exception) is var shown && !ReferenceEquals(shown, exception))
+        {
+            // A release that fails is shown as a read that fails is: in the idiom of whoever reads the stream.
+            throw shown;
         }
         finally
         {

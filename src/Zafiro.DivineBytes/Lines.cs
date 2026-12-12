@@ -14,7 +14,7 @@ public static partial class ByteSourceExtensions
     /// The bytes are decoded with <paramref name="encoding"/>, UTF-8 when it is null. The preamble of that encoding
     /// at the start is skipped; no other encoding is guessed from the bytes, so the lines do not depend on how the
     /// source splits them into chunks. A line or a character whose bytes span several chunks is joined. A failed read throws from the
-    /// <c>await foreach</c>, and cancelling the token of the enumeration cancels the read; either way, and when the
+    /// <c>await foreach</c> what the read threw, a <see cref="ByteSourceException"/> for a failure of the library, and cancelling the token of the enumeration cancels the read; either way, and when the
     /// loop stops early, the source is released before the loop ends.
     /// </remarks>
     /// <param name="source">The source to read.</param>
@@ -27,7 +27,7 @@ public static partial class ByteSourceExtensions
 
         static async IAsyncEnumerable<string> Read(IByteSource source, Encoding encoding, [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
-            var stream = new ChunkStream(source, cancellationToken);
+            var stream = new ChunkStream(source, cancellationToken, static exception => exception);
             await using (stream.ConfigureAwait(false))
             {
                 using var reader = new StreamReader(stream, encoding, detectEncodingFromByteOrderMarks: false, bufferSize: -1, leaveOpen: true);

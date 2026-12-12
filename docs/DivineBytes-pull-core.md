@@ -371,10 +371,17 @@ Only operator authors see that; users get a `Result` from every terminal.
   `ToStream().Read` and `Lines()` throw, `ToObservable()` calls `OnError`,
   and the pass-through tasks complete as failed results.
 
-How the failure travels between those two helpers (today, as the message of
-an exception) is #187's decision, and this design takes none of it. It does
-not make it harder: whatever #187 chooses changes those two helpers, no
-operator and no consumer.
+Between those two helpers the failure travels as a value (#187, option 2: one
+error channel inside the carrier, lossless, converted at the edges). What
+enters, and every rule of the library that a read breaks (a stated length, a
+`Timeout`, a failing sink of `Tee`), throws the public `ByteSourceException`,
+which holds the error in `Error`. Each edge tells it by its type, never by its
+message: `Run` fails with that error; `Lines()` throws it; `ToObservable()`
+gives it to `OnError`; `ToStream()` throws an `IOException` that has it as its
+inner exception, and `Run` gives the same error when such a stream is read
+back into a source. An exception the library did not create (I/O, a user's
+delegate, a cancellation) crosses as it is and leaves at `Run` as its message,
+the only datum it has. `Retry` leaves the last failure as the exception it was.
 
 Creating a source or an operator throws only for an invalid argument (a null
 delegate, a negative count), as today.
@@ -738,7 +745,7 @@ enumerator for memory-backed sources.
 
 | Reference | Departure | Why |
 |---|---|---|
-| fs2, ZIO Streams | Errors are not in the type of the stream: a read throws inside the carrier and the terminals return `Result`. | C# has no effect type to carry them; `Result` at the terminals is this repository's idiom. #187 owns what crosses. |
+| fs2, ZIO Streams | Errors are not in the type of the stream: a read throws inside the carrier and the terminals return `Result`. | C# has no effect type to carry them; `Result` at the terminals is this repository's idiom. What crosses is a `ByteSourceException` that holds the error (section 7). |
 | Akka Streams | No graph and no materializer. A side value is an `out Task<Result<T>>` (`Tee`) or the result of a sink. | A source is a value that is read directly; materialization would add a second step to every pipeline. |
 | `IAsyncEnumerable<T>` | `Chunks` is a property, and the token arrives through `GetAsyncEnumerator`. | A property keeps a decorator to one line; the token mechanism is the standard one. |
 | `System.IO.Pipelines`, `Stream.CopyToAsync` | No buffer is lent across `Chunks`. | Clause 5: a consumer may keep a chunk (section 2). |

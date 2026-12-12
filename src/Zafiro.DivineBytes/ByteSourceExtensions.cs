@@ -46,7 +46,8 @@ public static partial class ByteSourceExtensions
     /// <summary>
     /// The chunks of a source as a cold observable: each subscription is one read, and disposing it cancels the
     /// read. It asks for the next chunk when <c>OnNext</c> returns, so a synchronous observer sets the pace. A
-    /// failed read is an <c>OnError</c>, and a completion or an error arrives once what the read acquired is
+    /// failed read is an <c>OnError</c> with what the read threw, a <see cref="ByteSourceException"/> for a failure
+    /// of the library, and a completion or an error arrives once what the read acquired is
     /// released; disposing the subscription does not wait for that release.
     /// </summary>
     /// <remarks>

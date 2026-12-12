@@ -32,6 +32,8 @@ public class FailureTests
         new Named<IByteSource>("Tee into a sink that fails", ByteSource.FromString("abc").Tee(
             Sink.FromReader<int>((_, _) => Task.FromResult(Result.Failure<int>(Error))),
             out _)),
+        new Named<IByteSource>("Through a decoder that returns no stream", ByteSource.FromString("abc").Through(Pipe.Decode(_ => null!))),
+        new Named<IByteSource>("Through an encoder that returns no stream", ByteSource.FromString("abc").Through(Pipe.Encode(_ => null!))),
     ]);
 
     [Theory]
@@ -105,15 +107,6 @@ public class FailureTests
 
     [Theory]
     [MemberData(nameof(ReadsThatBreakARule))]
-    public async Task A_read_that_breaks_a_rule_of_the_library_throws_its_exception(Named<IByteSource> source)
-    {
-        var failure = await Reads.Failure(source.Value);
-
-        Assert.IsType<ByteSourceException>(failure);
-    }
-
-    [Theory]
-    [MemberData(nameof(ReadsThatBreakARule))]
     public async Task A_read_that_breaks_a_rule_of_the_library_fails_a_terminal_with_the_error_it_threw(Named<IByteSource> source)
     {
         var failure = await Reads.Failure(source.Value);
@@ -164,7 +157,8 @@ public class FailureTests
         var source = ByteSource.FromStreamFactory(() => throw thrown);
 
         var failure = await Reads.Failure(source);
-        var streamed = await Record.ExceptionAsync(() => source.ToStream().ReadAsync(new byte[1]).AsTask().WaitAsync(Guard));
+        await using var stream = source.ToStream();
+        var streamed = await Record.ExceptionAsync(() => stream.ReadAsync(new byte[1]).AsTask().WaitAsync(Guard));
         var result = await source.ReadAll().WaitAsync(Guard);
 
         Assert.Same(thrown, failure);
@@ -192,9 +186,36 @@ public class FailureTests
     }
 
     [Fact]
-    public void The_exception_takes_no_null_error()
+    public async Task Disposing_the_stream_of_a_source_whose_release_fails_throws_an_IOException_that_holds_the_failure()
+    {
+        var stream = ByteSource.FromChunks(_ => FailingToRelease()).ToStream();
+        stream.ReadExactly(new byte[1]);
+
+        var failure = await Record.ExceptionAsync(() => stream.DisposeAsync().AsTask().WaitAsync(Guard));
+
+        var inner = Assert.IsAssignableFrom<IOException>(failure).InnerException;
+        Assert.Equal(Error, Assert.IsType<ByteSourceException>(inner).Error);
+
+        static async IAsyncEnumerable<ReadOnlyMemory<byte>> FailingToRelease()
+        {
+            try
+            {
+                await Task.Yield();
+                yield return new byte[] { 1 };
+                yield return new byte[] { 2 };
+            }
+            finally
+            {
+                throw new ByteSourceException(Error);
+            }
+        }
+    }
+
+    [Fact]
+    public void The_exception_takes_no_error_that_a_failed_result_cannot_hold()
     {
         Assert.Throws<ArgumentNullException>(() => new ByteSourceException(null!));
+        Assert.Throws<ArgumentException>(() => new ByteSourceException(""));
     }
 
     private static async Task<List<string>> All(IAsyncEnumerable<string> lines)

@@ -86,7 +86,7 @@ public sealed partial class Pipe
         // What the encoder has written and the read has not yielded yet. One buffer serves the whole read; each
         // chunk is a copy of it, since the consumer may keep a chunk and the buffer is written again.
         using var written = new MemoryStream();
-        var encoding = encoder(written) ?? throw new InvalidOperationException("The encoder of the pipe returned no stream.");
+        var encoding = encoder(written) ?? throw ReadFailure.Because("The encoder of the pipe returned no stream.");
         try
         {
             await foreach (var chunk in source.Chunks.WithCancellation(cancellationToken).ConfigureAwait(false))

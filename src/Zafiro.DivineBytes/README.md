@@ -275,7 +275,10 @@ await foreach (string line in source.Lines())              // UTF-8 unless you p
   with a synchronization context, such as a UI thread. A failed read throws
   from the read of the stream that reaches it, and from every read after it:
   what the read threw, or, for a `ByteSourceException`, an `IOException` that
-  has it as its `InnerException`, as the reader of a stream expects.
+  has it as its `InnerException`, as the reader of a stream expects; so does
+  a disposal whose release of the source fails. A source that reads such a
+  stream (`FromStreamFactory(() => other.ToStream())`) throws that
+  `IOException` from its reads, and the terminals still fail with the error.
   The token of a `ReadAsync` cancels the read of the source while it waits for
   a chunk: the stream cannot be read after that, and every later read throws.
   A `Timeout` in front of it fails the read the same way. There is no seekable

@@ -20,10 +20,10 @@ namespace Zafiro.DivineBytes;
 public sealed class ByteSourceException : Exception
 {
     /// <summary>The exception of a read that failed with <paramref name="error"/>.</summary>
-    /// <param name="error">The error of the read, which is also the <see cref="Exception.Message"/>.</param>
+    /// <param name="error">The error of the read, which is also the <see cref="Exception.Message"/>. It is not empty, as the error of a failed <see cref="Result"/> is not.</param>
     public ByteSourceException(string error) : base(error)
     {
-        ArgumentNullException.ThrowIfNull(error);
+        ArgumentException.ThrowIfNullOrEmpty(error);
 
         Error = error;
     }

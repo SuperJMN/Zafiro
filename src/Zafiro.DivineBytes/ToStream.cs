@@ -221,6 +221,11 @@ internal sealed class ChunkStream : Stream
                 await chunks.DisposeAsync().ConfigureAwait(false);
             }
         }
+        catch (Exception exception) when (thrown(exception) is var shown && !ReferenceEquals(shown, exception))
+        {
+            // A release that fails is shown as a read that fails is: in the idiom of whoever reads the stream.
+            throw shown;
+        }
         finally
         {
             reading.Dispose();

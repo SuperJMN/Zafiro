@@ -10,6 +10,11 @@
         <Description>Lazy, composable byte sources for .NET (IByteSource): re-readable byte streams with Result-based reads and writes, CRC32/SHA-256 hashing, URI downloads, in-memory directory trees and a Path value type.</Description>
         <PackageTags>$(PackageTags);bytes;stream;bytesource;hashing;sha256;crc32;io</PackageTags>
     </PropertyGroup>
+    <!-- The package ships its XML documentation, and a public member without it fails the build. -->
+    <PropertyGroup>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <WarningsAsErrors>$(WarningsAsErrors);CS1591</WarningsAsErrors>
+    </PropertyGroup>
     <ItemGroup>
         <ProjectReference Include="../Zafiro/Zafiro.csproj"/>
     </ItemGroup>

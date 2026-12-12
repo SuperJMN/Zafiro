@@ -1,6 +1,5 @@
 ﻿using Zafiro.CSharpFunctionalExtensions;
 using Zafiro.DivineBytes;
-using Zafiro.Reactive;
 
 namespace Zafiro.FileSystem.SeaweedFS;
 
@@ -20,13 +19,9 @@ public class File(Path path, ISeaweedFS seaweedFS) : IMutableFile
     public Task<Result<IByteSource>> GetContents()
     {
         return SeaweedFS.GetFileMetadata(Path)
-            .Map(_ => ByteSource.FromAsyncStreamFactory(_ => Download()));
-    }
-
-    private async Task<Stream> Download()
-    {
-        var contents = await SeaweedFS.GetFileContents(Path);
-        return contents.IsSuccess ? contents.Value : throw new InvalidOperationException(contents.Error);
+            .Map(_ => ByteSource.Using(
+                cancellationToken => SeaweedFS.GetFileContents(Path, cancellationToken),
+                stream => ByteSource.FromStreamFactory(() => stream)));
     }
 
     public override string ToString()

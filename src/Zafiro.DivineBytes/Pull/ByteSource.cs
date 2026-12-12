@@ -192,7 +192,11 @@ internal static partial class ByteSource
     /// The source of <see cref="FromUri(Uri, HttpClient)"/> over the URI that <paramref name="uri"/> writes. Nothing
     /// is sent to tell whether it is one.
     /// </summary>
-    /// <param name="uri">The address of the content, as an absolute URI.</param>
+    /// <param name="uri">
+    /// The address of the content, as an absolute URI. <see cref="Uri.TryCreate(string, UriKind, out Uri)"/> tells
+    /// whether it is one, so a rooted path such as <c>/content</c> is a file URI on Unix, whose reads fail, and
+    /// not a URI on Windows.
+    /// </param>
     /// <param name="client">The client that sends the request of each read. The source does not dispose it.</param>
     /// <returns>The source, or a failure when <paramref name="uri"/> is not an absolute URI.</returns>
     public static Result<IByteSource> FromUri(string uri, HttpClient client)

@@ -523,7 +523,11 @@ public class ByteSource(IObservable<byte[]> bytes, Maybe<long> length = default)
     /// Nothing is sent to tell whether it is one.
     /// </summary>
     /// <remarks><inheritdoc cref="FromUri(Uri, HttpClient)" path="/remarks/node()" /></remarks>
-    /// <param name="uri">The address of the content, as an absolute URI.</param>
+    /// <param name="uri">
+    /// The address of the content, as an absolute URI. <see cref="Uri.TryCreate(string, UriKind, out Uri)"/> tells
+    /// whether it is one, so a rooted path such as <c>/content</c> is a file URI on Unix, whose reads fail, and
+    /// not a URI on Windows.
+    /// </param>
     /// <param name="client">The client that sends the request of each read. The source does not dispose it.</param>
     /// <returns>
     /// The source, or a failure when <paramref name="uri"/> is not an absolute URI. This is the only failure of the

@@ -80,6 +80,8 @@ public static class ByteSourceUriFactoryMethods
     /// </summary>
     internal static Result<IByteSource> Checked(Uri uri, HttpClient client)
     {
+        ArgumentNullException.ThrowIfNull(client);
+
         return HttpByteSource.Supports(uri).Map(supported => HttpByteSource.Create(supported, client));
     }
 }

@@ -28,21 +28,6 @@ public class HttpUriContentProviderTests
     }
 
     [Fact]
-    public async Task Each_read_sends_its_own_request_and_returns_the_same_bytes()
-    {
-        var handler = new FakeHandler(_ => Ok(Payload));
-        using var client = new HttpClient(handler);
-        var source = (await ByteSourceUriFactoryMethods.FromUri(Uri, client)).Value;
-
-        var first = await source.ReadAll().WaitAsync(Guard);
-        var second = await source.ReadAll().WaitAsync(Guard);
-
-        Assert.Equal(Payload, first.Value);
-        Assert.Equal(Payload, second.Value);
-        Assert.Equal(2, handler.Requests);
-    }
-
-    [Fact]
     public async Task A_network_error_fails_the_read_naming_the_uri()
     {
         var handler = new FakeHandler(_ => Task.FromException<HttpResponseMessage>(new HttpRequestException("boom")));
@@ -130,6 +115,13 @@ public class HttpUriContentProviderTests
         Assert.Equal(Payload, first.Value);
         Assert.Equal(Payload, second.Value);
         Assert.Equal(2, handler.Requests);
+    }
+
+    [Theory]
+    [MemberData(nameof(EntryPointsWithAClient))]
+    public async Task Every_entry_point_rejects_a_null_client(EntryPoint entryPoint)
+    {
+        await Assert.ThrowsAsync<ArgumentNullException>(() => entryPoint.Create(null!, CancellationToken.None));
     }
 
     [Fact]

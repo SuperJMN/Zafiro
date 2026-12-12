@@ -192,9 +192,10 @@ arguments hold the session id. It returns 0 once that ended, 124 after --seconds
 the session's transcripts changed for 20 minutes the machine was awake: it then ends the session (a stall).
 """,
     "usage": """\
-usage prints one line for a Claude Code session: its wall-clock hours, the hours it waited on jobs alone, tokens per
-model, the cost at API prices, the review rounds submit opened and the scouts it launched. --json prints one object
-with line, cost, reviews, scouts, hours, waiting and ended. batch runs it after each session.
+usage prints one line for a Claude Code session: its wall-clock hours, the hours it waited on jobs alone and the
+minutes submit waited for the reviewer's reports, tokens per model, the cost at API prices, the review rounds submit
+opened and the scouts it launched. --json prints one object with line, cost, reviews, scouts, hours, waiting, review
+(in hours) and ended. batch runs it after each session.
 """,
     "labels": """\
 labels creates the labels the flow uses that the repository lacks.
@@ -1357,8 +1358,6 @@ def job_kind(name: str) -> str:
 
 
 def record_job_wait(start_at: float, end: float, jobs: list[Path]) -> None:
-    if (path := session_record(JOB_WAITS)) is None:
-        return
     entries = []
     for job in jobs:
         until = end
@@ -1366,7 +1365,17 @@ def record_job_wait(start_at: float, end: float, jobs: list[Path]) -> None:
             until = min(end, (job / "exit").stat().st_mtime)
         if until > start_at:
             entries.append({"job": job_kind(job.name), "until": until})
-    append_line(path, {"start": start_at, "end": end, "jobs": entries})
+    record_wait({"kind": "jobs", "start": start_at, "end": end, "jobs": entries})
+
+
+def record_review_wait(start_at: float, end: float) -> None:
+    """submit's wait for the reviewer's report, which usage counts apart from the waits on jobs."""
+    record_wait({"kind": "review", "start": start_at, "end": end})
+
+
+def record_wait(entry: dict) -> None:
+    if (path := session_record(JOB_WAITS)) is not None:
+        append_line(path, entry)
 
 
 def record_review() -> None:
@@ -1417,14 +1426,14 @@ def submit(directory: Path, message: str | None, nits: bool, choice: str | None,
         started = time.time()
         while not (report.is_file() and report.stat().st_size > 0):
             if time.monotonic() >= deadline:
-                record_job_wait(started, time.time(), [])
+                record_review_wait(started, time.time())
                 draft = base / f"brief-{len(state['versions'])}.draft"
                 print(f"Round {len(state['versions'])}'s report {report} is not written yet; run submit again. The round's brief, "
                       f"to send to the reviewer if it has not had it, is {draft}.", file=sys.stderr)
                 return 124
             time.sleep(POLL_SECONDS)
         if time.time() - started > 1:
-            record_job_wait(started, time.time(), [])
+            record_review_wait(started, time.time())
         if not last.get("printed"):
             print(report.read_text(errors="replace").rstrip())
             last["printed"] = True
@@ -1908,7 +1917,8 @@ def usage(projects: Path, session: str, as_json: bool = False) -> int:
     first, last = (min(times).timestamp(), max(times).timestamp()) if times else (0, 0)
     hours = (last - first) / 3600
     waits = recorded_waits(beside / JOB_WAITS, last)
-    waiting = covered([(entry["start"], entry["end"]) for entry in waits]) / 3600
+    waiting = covered([(entry["start"], entry["end"]) for entry in waits if entry["kind"] == "jobs"]) / 3600
+    review = covered([(entry["start"], entry["end"]) for entry in waits if entry["kind"] == "review"]) / 3600
     by_job: dict[str, list[tuple[float, float]]] = {}
     for entry in waits:
         for job in entry["jobs"]:
@@ -1916,10 +1926,11 @@ def usage(projects: Path, session: str, as_json: bool = False) -> int:
     jobs = {kind: round(covered(intervals) / 60, 1) for kind, intervals in by_job.items()}
     split_text = ", ".join(f"{kind} {minutes:.0f} min" for kind, minutes in sorted(jobs.items(), key=lambda pair: -pair[1]))
     cost_text = f"${cost:.2f}" + (f" (cost not counted: {', '.join(unpriced)})" if unpriced else "")
-    line = "; ".join([f"{hours:.1f} h ({waiting:.1f} h waiting on jobs{': ' + split_text if split_text else ''})", *parts, cost_text,
+    line = "; ".join([f"{hours:.1f} h ({waiting:.1f} h waiting on jobs{': ' + split_text if split_text else ''}; "
+                      f"review {review * 60:.0f} min)", *parts, cost_text,
                       f"reviews {reviews}, scouts {scouts}"])
     figures = {"line": line, "cost": round(cost, 2), "reviews": reviews, "scouts": scouts, "hours": round(hours, 4),
-               "waiting": round(waiting, 4), "jobs": jobs, "ended": int(last)}
+               "waiting": round(waiting, 4), "review": round(review, 4), "jobs": jobs, "ended": int(last)}
     print(json.dumps(figures) if as_json else line)
     return 0
 
@@ -1931,7 +1942,9 @@ def recorded_waits(path: Path, last: float) -> list[dict]:
             with contextlib.suppress(ValueError, KeyError, TypeError):
                 entry = json.loads(text)
                 jobs = [{"job": str(job["job"]), "until": min(float(job["until"]), last)} for job in entry.get("jobs", [])]
-                waits.append({"start": float(entry["start"]), "end": min(float(entry["end"]), last), "jobs": jobs})
+                # An entry with no kind was written by an issue.py older than the kinds: it counts as a wait on jobs, as it did then.
+                waits.append({"kind": str(entry.get("kind", "jobs")), "start": float(entry["start"]),
+                              "end": min(float(entry["end"]), last), "jobs": jobs})
     return waits
 
 

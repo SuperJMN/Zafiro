@@ -53,7 +53,7 @@ using Zafiro.DivineBytes;
 // Every step returns a Result; the first failure short-circuits the rest.
 var downloads = new[] { "https://example.com/a.txt", "https://example.com/b.txt" }
     .Select(url => (Func<Task<Result>>)(() =>
-        ByteSourceUriFactoryMethods.FromUri(url, httpClient)
+        ByteSource.FromUri(url, httpClient)
             .Bind(source => source.WriteTo(System.IO.Path.Combine("downloads", new Uri(url).Segments.Last())))));
 
 Result result = await downloads.Combine();   // runs one after another

@@ -107,6 +107,7 @@ public static class ByteSource
     public static IByteSource FromAsyncStreamFactory(Func<CancellationToken, Task<Stream>> open, int chunkSize = DefaultChunkSize);
     public static IByteSource FromAsyncStreamFactory(Func<CancellationToken, Task<Stream>> open, Maybe<long> length, int chunkSize = DefaultChunkSize);
     public static IByteSource FromUri(Uri uri, HttpClient client);
+    public static Result<IByteSource> FromUri(string uri, HttpClient client);
 
     public static IByteSource FromWriter(Func<Stream, CancellationToken, Task<Result>> write, Maybe<long> length = default);
 
@@ -130,7 +131,7 @@ public static class ByteSource
 | `FromBytes` | Yields slices of the array, of at most `DefaultChunkSize`. No copy: a later change to the array shows up in later reads, as with `MemoryStream(byte[])` and `BinaryData`; the XML documentation says so. | the array's |
 | `FromString` | Encodes the text chunk by chunk (UTF-8 by default, no preamble); the encoded payload is never held whole. | `encoding.GetByteCount(text)`, computed at creation as today |
 | `FromStreamFactory`, `FromAsyncStreamFactory` | Calls `open`, reads the stream into a new array per chunk, and disposes it when the read ends by any path. The async factory gets the token of the read. | the `length` given |
-| `FromUri` | Sends one GET per read with the caller's `HttpClient`, and reads the body. A failed request or an unsupported scheme fails the read. #148 decides the rest of the URI surface over this member. | none |
+| `FromUri` | Sends one GET per read with the caller's `HttpClient`, and reads the body. A failed request or an unsupported scheme fails the read, the second without a request. The `string` overload returns a `Result` that reports only a string that is not an absolute URI. This is the whole URI surface, as #148 decided: no token, no provider interface and no client of the library's own. | none |
 | `FromWriter` | Runs `write` against a stream whose every `Write` waits until the reader asks for the next chunk: one chunk in flight. The bytes written are copied into the chunk, since the writer may reuse its buffer. When the reader stops early the writer's token is cancelled and its task awaited before the read's disposal completes. A failed `Result` from `write` fails the read. | the `length` given |
 | `Defer` | Calls `factory` and reads the source it returns; a failed `Result` fails the read. fs2 `eval` + `flatten`, ZIO `unwrap`. | the `length` given |
 | `Using` | Calls `acquire`, reads `use(resource)`, and disposes the resource after that read ends by any path, asynchronously when it is an `IAsyncDisposable`. A failed `acquire` fails the read and there is nothing to dispose. fs2 `bracket`, ZIO `acquireRelease`. | the `length` given |
@@ -593,7 +594,7 @@ token may not). **Changed**: same name, another signature or meaning.
 | `ByteSourcePropertiesMixin.Array`, `GetSize`, `Crc32`, `Sha256` on `IObservable<byte[]>` | Removed, with the byte-by-byte `Flatten` path of `Array`: the terminals on `IByteSource`, through `ByteSource.FromObservable`. |
 | `ByteSourcePropertiesMixin.Sha256Accumulator` (obsolete) | Removed: `Sink.Sha256`. |
 | `ByteStreamExtensions.ToByteStream` (2) | Removed: `ByteSource.FromBytes`, `FromString`. No consumer uses them. |
-| `ByteSourceUriFactoryMethods.FromUri` (4), `ByteSourceUriExtensions`, `StringUriExtensions`, `IUriContentProvider`, `HttpUriContentProvider` | Replaced by `ByteSource.FromUri(Uri, HttpClient)` and removed at the cut, unless #148, which owns the URI surface and runs before the cut, keeps one. |
+| `ByteSourceUriFactoryMethods.FromUri` (4), `ByteSourceUriExtensions`, `StringUriExtensions`, `IUriContentProvider`, `HttpUriContentProvider` | Removed: `ByteSource.FromUri(Uri, HttpClient)` and its `string` overload. Obsolete since #148, which kept none; with them go `HttpByteSource.Create`, the Rx source they return until then, and the shared `HttpClient` of the client-less ones. |
 
 ### `src/Zafiro.DivineBytes`: everything else
 

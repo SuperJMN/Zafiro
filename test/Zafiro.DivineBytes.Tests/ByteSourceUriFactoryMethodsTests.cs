@@ -2,6 +2,7 @@ using CSharpFunctionalExtensions;
 
 namespace Zafiro.DivineBytes.Tests;
 
+#pragma warning disable CS0618 // The obsolete URI entry points keep working until they are removed
 public class ByteSourceUriFactoryMethodsTests
 {
     [Fact]

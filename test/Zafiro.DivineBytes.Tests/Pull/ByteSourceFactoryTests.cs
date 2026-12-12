@@ -262,8 +262,10 @@ public class ByteSourceFactoryTests
         Assert.Throws<ArgumentOutOfRangeException>(() => ByteSource.FromStreamFactory(() => Stream.Null, chunkSize: 0));
         Assert.Throws<ArgumentNullException>(() => ByteSource.FromAsyncStreamFactory(null!));
         Assert.Throws<ArgumentOutOfRangeException>(() => ByteSource.FromAsyncStreamFactory(_ => Task.FromResult(Stream.Null), chunkSize: 0));
-        Assert.Throws<ArgumentNullException>(() => ByteSource.FromUri(null!, client));
+        Assert.Throws<ArgumentNullException>(() => ByteSource.FromUri((Uri)null!, client));
         Assert.Throws<ArgumentNullException>(() => ByteSource.FromUri(new Uri("http://example.com"), null!));
+        Assert.Throws<ArgumentNullException>(() => ByteSource.FromUri((string)null!, client));
+        Assert.Throws<ArgumentNullException>(() => ByteSource.FromUri("http://example.com", null!));
         Assert.Throws<ArgumentNullException>(() => ByteSource.FromWriter(null!));
         Assert.Throws<ArgumentNullException>(() => ByteSource.Defer(null!));
         Assert.Throws<ArgumentNullException>(() => ByteSource.Using<Stream>(null!, _ => source));

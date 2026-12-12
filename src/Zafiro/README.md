@@ -20,7 +20,8 @@ MoreLINQ and System.IO.Abstractions. No UI framework, no ReactiveUI.
 | --- | --- |
 | `Zafiro.CSharpFunctionalExtensions` | `Combine` for sequences of `Task<Result>`, `Map`, `Bind` and `SelectMany` over `IObservable<Result<T>>`, `Successes()`, `Failures()`, `Values()` for `Maybe`, `ToMaybe`, `AsMaybe`, `MapEach`. |
 | `Zafiro.Reactive` | Rx operators: `ToSignal`, `ReplayLastActive`, boolean helpers (`Not`, `And`, `Trues`, `Falses`), null helpers (`NotNull`, `Null`). Bytes are not here: see [`Zafiro.DivineBytes`](https://github.com/SuperJMN/Zafiro/blob/master/src/Zafiro.DivineBytes/README.md). |
-| `Zafiro.Settings` | `JsonSettings<T>`: typed settings in a JSON file, with `Get`, `Update`, `Reload` and an `IObservable<T> Changes`. `AddSettings<T>` registers it in Microsoft DI. |
+| `Zafiro.Settings` | `JsonSettings<T>`: typed settings in a JSON file, with `Get`, `Update`, `Reload` and an `IObservable<T> Changes`. A save replaces the file only once the JSON is whole, and a failed one keeps the previous file and leaves no other file behind. `AddSettings<T>` registers it in Microsoft DI. |
+| `Zafiro` | `FileReplacement`: the atomic write of a file, through a temporary file that is moved over the destination once it is whole and deleted otherwise. `JsonSettingsStore` and the file writes of `Zafiro.DivineBytes` use it. |
 | `Zafiro.ProgressReporting` | The progress model: `Progress` records `Proportional`, `Absolute`, `NotStarted`, `Completed`, `Unknown`. |
 | `Zafiro.Commands` | `Command`: runs an operating-system process and returns its output as `Task<Result<string>>`. Not an MVVM command (those are in `Zafiro.UI`). |
 | `Zafiro.Trees` | `ToTreeNodes` turns any hierarchy into `TreeNode<T>`s with path, parent and children. |

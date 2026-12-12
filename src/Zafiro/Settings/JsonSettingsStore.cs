@@ -56,31 +56,20 @@ public sealed class JsonSettingsStore : ISettingsStore
         }
     }
 
+    /// <summary>
+    /// Writes <paramref name="instance"/> as JSON to the file at <paramref name="path"/> through a
+    /// <see cref="FileReplacement"/>: the file is replaced only once the JSON is whole and on disk, and a failure
+    /// leaves it as it was and no other file behind.
+    /// </summary>
     public Result Save<T>(string path, T instance)
     {
-        try
-        {
-            var dir = Path.GetDirectoryName(path)!;
-            Directory.CreateDirectory(dir);
-
-            // Write to a temp file in the same directory and replace atomically.
-            var tmp = Path.Combine(dir, Path.GetRandomFileName());
-            using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
-            {
-                JsonSerializer.Serialize(stream, instance, serializerOptions);
-                stream.Flush(true);
-            }
-
-            if (File.Exists(path))
-                File.Replace(tmp, path, null, ignoreMetadataErrors: true);
-            else
-                File.Move(tmp, path);
-
-            return Result.Success();
-        }
-        catch (Exception ex)
-        {
-            return Result.Failure($"Save error at {path}: {ex.Message}");
-        }
+        return FileReplacement.Create(FileReplacement.LocalDisk, path, Maybe<string>.None)
+            .Bind(file => Result.Try(() =>
+                {
+                    JsonSerializer.Serialize(file.Stream, instance, serializerOptions);
+                    file.Stream.Flush(flushToDisk: true);
+                }, exception => exception.Message)
+                .Match(file.Commit, file.Abandon))
+            .MapError(error => $"Save error at {path}: {error}");
     }
 }

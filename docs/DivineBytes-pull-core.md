@@ -180,7 +180,7 @@ does no work; every read of the result is a read of its source.
 | `Finally(Action action)`, `Finally(Func<ValueTask> action)` | runs once per read, when it ends by any path, **after** upstream is released and before the terminal returns | kept | fs2 `onFinalize`, ZIO `ensuring` |
 | `Timeout(TimeSpan perChunk, TimeProvider? time = null)` | fails a read whose next chunk takes longer; cancels the pending read and waits for the release before failing | kept | fs2 `timeoutOnPull`, Akka `idleTimeout` |
 | `Retry(int times, TimeSpan? delay = null, TimeProvider? time = null)` | when a read fails, reads the source again and goes on at the byte where it failed; after `times` retries the last failure stands | kept | fs2 `retry`, ZIO `retry` |
-| `Throttle(long bytesPerSecond, TimeProvider? time = null)` | waits before the next read, so that the bytes handed out never exceed the rate times the elapsed time by more than one chunk | kept | Akka `throttle` with a cost per element, ZIO `throttleShape` |
+| `Throttle(long bytesPerSecond, TimeProvider? time = null)` | waits before the next read until the last chunk is due at the rate, counted from when it was handed out, so that in any window the bytes handed out never exceed the rate times the window by more than one chunk: a consumer that pauses earns no burst | kept | Akka `throttle` with a cost per element and a `maximumBurst` of one chunk, ZIO `throttleShape` with a burst of one chunk |
 | `WithLength(long length)` | states a `Length`; a read that yields another count fails (on the chunk that exceeds it, or at the end if short) | `length` | none |
 | `Through(Pipe pipe)` | applies a pipe | the pipe's | fs2 `through`, Akka `via` |
 

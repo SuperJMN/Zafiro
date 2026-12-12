@@ -26,7 +26,7 @@ public class ThrottleTests
 
     [Theory]
     [MemberData(nameof(Throttles))]
-    public async Task The_bytes_handed_out_by_each_instant_never_exceed_the_rate_times_the_elapsed_time_plus_one_chunk(Named<Func<IByteSource, long, TimeProvider?, IByteSource>> throttle, long rate)
+    public async Task The_bytes_handed_out_in_any_window_never_exceed_the_rate_times_the_window_plus_one_chunk(Named<Func<IByteSource, long, TimeProvider?, IByteSource>> throttle, long rate)
     {
         var probe = new Probe(Text);
         var time = new SteppedTime();
@@ -35,7 +35,21 @@ public class ThrottleTests
         var handedOut = await time.Read(source).WaitAsync(Guard);
 
         Assert.Equal(probe.Content, Reads.Bytes(handedOut.Select(step => step.Chunk)));
-        Assert.All(handedOut, step => Assert.InRange(step.HandedOut, 0, rate * step.Elapsed.Ticks / (double)TimeSpan.TicksPerSecond + step.Chunk.Length));
+        AssertEveryWindowWithinTheRate(handedOut, rate);
+    }
+
+    [Fact]
+    public async Task A_consumer_that_holds_a_chunk_earns_no_burst_beyond_one_chunk()
+    {
+        const long rate = 8;
+        var probe = new Probe(new string('x', 101 * Probe.ChunkSize));
+        var time = new SteppedTime();
+        var source = StreamSource(probe).Throttle(rate, time);
+
+        var handedOut = await time.Read(source, holdFirstChunk: TimeSpan.FromSeconds(100)).WaitAsync(Guard);
+
+        Assert.Equal(probe.Content, Reads.Bytes(handedOut.Select(step => step.Chunk)));
+        AssertEveryWindowWithinTheRate(handedOut.Skip(1).ToList(), rate);
     }
 
     [Fact]
@@ -79,8 +93,20 @@ public class ThrottleTests
 
     private static IByteSource StreamSource(Probe probe) => ByteSource.FromStreamFactory(probe.OpenStream, chunkSize: Probe.ChunkSize);
 
-    /// <summary>A chunk handed out, the bytes handed out with it and the time elapsed on the clock since the read started.</summary>
-    private sealed record Step(ReadOnlyMemory<byte> Chunk, long HandedOut, TimeSpan Elapsed);
+    /// <summary>Asserts that the chunks of every window of consecutive steps hold at most the rate times the window plus its largest chunk.</summary>
+    private static void AssertEveryWindowWithinTheRate(IReadOnlyList<Step> steps, long rate)
+    {
+        var windows =
+            from first in Enumerable.Range(0, steps.Count)
+            from last in Enumerable.Range(first, steps.Count - first)
+            let window = steps.Skip(first).Take(last - first + 1).ToList()
+            select (Bytes: window.Sum(step => step.Chunk.Length), Seconds: (window[^1].Elapsed - window[0].Elapsed).TotalSeconds, LargestChunk: window.Max(step => step.Chunk.Length));
+
+        Assert.All(windows, window => Assert.InRange(window.Bytes, 0, rate * window.Seconds + window.LargestChunk));
+    }
+
+    /// <summary>A chunk handed out and the time elapsed on the clock since the read started.</summary>
+    private sealed record Step(ReadOnlyMemory<byte> Chunk, TimeSpan Elapsed);
 
     /// <summary>A fake clock that tells each wait it is asked for, so that a read advances it by exactly that wait.</summary>
     private sealed class SteppedTime : FakeTimeProvider
@@ -98,17 +124,16 @@ public class ThrottleTests
             return base.CreateTimer(callback, state, dueTime, period);
         }
 
-        /// <summary>Reads the source to its end, advancing the clock by each wait the read starts.</summary>
-        public async Task<List<Step>> Read(IByteSource source)
+        /// <summary>Reads the source to its end, advancing the clock by each wait the read starts and, after the first chunk, by <paramref name="holdFirstChunk"/>, the time a consumer holds it.</summary>
+        public async Task<List<Step>> Read(IByteSource source, TimeSpan holdFirstChunk = default)
         {
             var start = GetTimestamp();
             var steps = new List<Step>();
-            long handedOut = 0;
             await using var chunks = source.Chunks.GetAsyncEnumerator();
             while (await Next(chunks))
             {
-                handedOut += chunks.Current.Length;
-                steps.Add(new Step(chunks.Current, handedOut, GetElapsedTime(start)));
+                steps.Add(new Step(chunks.Current, GetElapsedTime(start)));
+                Advance(steps.Count == 1 ? holdFirstChunk : TimeSpan.Zero);
             }
 
             return steps;

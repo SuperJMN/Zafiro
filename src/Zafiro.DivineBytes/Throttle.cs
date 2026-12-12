@@ -6,13 +6,14 @@ public sealed partial class Pipe
 {
     /// <summary>
     /// A pipe that passes the bytes on no faster than <paramref name="bytesPerSecond"/>: before it asks the source
-    /// for the next chunk, a read waits until the bytes it has handed out are due at that rate, counted from the
-    /// moment the read starts. By each instant, the bytes handed out are at most the rate times the time elapsed
-    /// plus one chunk. The length is the source's.
+    /// for the next chunk, a read waits until the last chunk it handed out is due at that rate, counted from the
+    /// moment it handed it out. In any window, the bytes handed out are at most the rate times the window plus one
+    /// chunk, so a consumer that holds a chunk earns no burst beyond the next one. The length is the source's.
     /// </summary>
     /// <remarks>
-    /// The source is read at the same pace: nothing is asked of it ahead of time. A cancellation of the read
-    /// during a wait cancels the read.
+    /// The source is read at the same pace: nothing is asked of it ahead of time. Neither the time the source takes
+    /// to give a chunk nor a timer that fires late is made up for later, so a read is slower than the rate when they
+    /// add time to each chunk. A cancellation of the read during a wait cancels the read.
     /// </remarks>
     /// <param name="bytesPerSecond">The rate. It is positive.</param>
     /// <param name="time">The clock that measures it; the system's when null.</param>
@@ -26,28 +27,23 @@ public sealed partial class Pipe
 
     private static async IAsyncEnumerable<ReadOnlyMemory<byte>> Throttled(IByteSource source, long bytesPerSecond, TimeProvider time, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var start = time.GetTimestamp();
-        long given = 0;
         var chunks = source.Chunks.GetAsyncEnumerator(cancellationToken);
         try
         {
-            while (true)
+            while (await chunks.MoveNextAsync().ConfigureAwait(false))
             {
-                // The bytes handed out are due at the rate. The clock is asked again after each wait, since a timer
-                // measures whole milliseconds and may fire before the clock shows the time it was given.
-                var due = TimeSpan.FromTicks((long)Int128.Min(long.MaxValue, ((Int128)given * TimeSpan.TicksPerSecond + bytesPerSecond - 1) / bytesPerSecond));
-                for (var wait = due - time.GetElapsedTime(start); wait > TimeSpan.Zero; wait = due - time.GetElapsedTime(start))
+                var chunk = chunks.Current;
+                var handedOut = time.GetTimestamp();
+                yield return chunk;
+
+                // The chunk is due at the rate, counted from the moment it was handed out, so the time it was held
+                // earns no credit. The clock is asked again after each wait, since a timer measures whole
+                // milliseconds and may fire before the clock shows the time it was given.
+                var due = TimeSpan.FromTicks((long)Int128.Min(long.MaxValue, ((Int128)chunk.Length * TimeSpan.TicksPerSecond + bytesPerSecond - 1) / bytesPerSecond));
+                for (var wait = due - time.GetElapsedTime(handedOut); wait > TimeSpan.Zero; wait = due - time.GetElapsedTime(handedOut))
                 {
                     await Task.Delay(WholeMilliseconds(wait), time, cancellationToken).ConfigureAwait(false);
                 }
-
-                if (!await chunks.MoveNextAsync().ConfigureAwait(false))
-                {
-                    break;
-                }
-
-                given += chunks.Current.Length;
-                yield return chunks.Current;
             }
         }
         finally

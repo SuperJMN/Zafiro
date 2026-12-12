@@ -2,6 +2,9 @@ using CSharpFunctionalExtensions;
 
 namespace Zafiro.DivineBytes;
 
+/// <summary>
+/// Builds a tree of containers from file paths and their contents.
+/// </summary>
 public static class DictionaryToContainerExtensions
 {
     /// <summary>

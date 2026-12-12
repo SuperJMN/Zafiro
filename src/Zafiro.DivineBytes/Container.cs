@@ -6,10 +6,18 @@ namespace Zafiro.DivineBytes;
 /// </summary>
 public class Container : INamedContainer
 {
+    /// <summary>The container's name, never empty nor whitespace.</summary>
     public string Name { get; }
+
+    /// <inheritdoc />
     public IEnumerable<INamedContainer> Subcontainers { get; }
+
+    /// <inheritdoc />
     public IEnumerable<INamedByteSource> Resources { get; }
 
+    /// <summary>
+    /// Creates a container with the given files and directories, which it copies when it is built.
+    /// </summary>
     /// <exception cref="ArgumentException"><paramref name="name"/> is null, empty or whitespace.</exception>
     public Container(string name, IEnumerable<INamedByteSource> files, IEnumerable<INamedContainer> directories)
     {
@@ -36,12 +44,16 @@ public class Container : INamedContainer
     // checks it first to fail as a Result.
     internal static bool IsValidName(string name) => !string.IsNullOrWhiteSpace(name);
 
-    // Static factory method for fluent syntax
+    /// <summary>
+    /// Creates a container with the given resources and subcontainers, as the constructor does.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is null, empty or whitespace.</exception>
     public static Container Create(string name, IEnumerable<INamedByteSource> resources, IEnumerable<INamedContainer> subcontainers)
     {
         return new Container(name, resources, subcontainers);
     }
 
+    /// <summary>Describes the container for debugging: its name and how many files and subdirectories it holds.</summary>
     public override string ToString()
     {
         return $"Directory: {Name} ({Resources.Count()} files, {Subcontainers.Count()} subdirs)";

@@ -3,7 +3,7 @@
 Lazy, composable byte sources for .NET. An `IByteSource` is bytes that can be
 read, in chunks, any number of times: creating one reads nothing, every read
 starts from the first byte, and what a read opens is closed when it ends. The
-operations that read return a `Result` instead of throwing.
+terminals that read it return a `Result` instead of throwing.
 
 ```
 dotnet add package Zafiro.DivineBytes
@@ -264,20 +264,25 @@ await foreach (string line in source.Lines())              // UTF-8 unless you p
 
 - **`ToStream()`** reads the source only as the stream is read, one chunk ahead
   at most, and disposing it ends the read and releases the source. `ReadAsync`
-  does not block; `Read` blocks the caller (it is safe on a UI thread). A failed
-  read throws from the read of the stream that reaches it. There is no seekable
+  does not block; `Read` blocks the caller, and does not deadlock on a thread
+  with a synchronization context, such as a UI thread. A failed read throws
+  from the read of the stream that reaches it, and from every read after it.
+  The token of a `ReadAsync` cancels the read of the source while it waits for
+  a chunk: the stream cannot be read after that, and every later read throws.
+  A `Timeout` in front of it fails the read the same way. There is no seekable
   stream: for one, `new MemoryStream(bytes)` over the value of `ReadAll()`.
 - **`Lines()`** splits as `StreamReader` does (`\n`, `\r\n` or a lone `\r`),
   reading the source as the lines are asked for. A failed read throws from the
-  `await foreach`; leaving the loop early releases the source before the loop
-  ends.
+  `await foreach`, and the token of the enumeration (`WithCancellation`)
+  cancels the read; either way, and when the loop stops early, the source is
+  released before the loop ends.
 
 ## Pipes and sinks
 
 A `Pipe` turns a source into another and a `Sink<T>` consumes one read into a
 `T`. Both are values that hold no state of a read, so one instance serves any
 number of sources and reads. `source.Run(sink)` is what reads, and every
-terminal above is one: `ReadAll()` is `Run(Sink.ToArray)`.
+terminal above that reads is one: `ReadAll()` is `Run(Sink.ToArray)`.
 
 ```csharp
 using CSharpFunctionalExtensions;
@@ -448,8 +453,8 @@ find. The full list, with the other packages, is in the "Breaking changes" of
 | Before | Now |
 | --- | --- |
 | `IByteSource : IObservable<byte[]>`, `IByteSource.Bytes`, `Subscribe` | `Chunks` (`IAsyncEnumerable<ReadOnlyMemory<byte>>`). Raw Rx: `source.ToObservable()`. An implementer implements `Chunks` and drops `Bytes` and `Subscribe`. |
-| `new ByteSource(observable, length)` | `ByteSource` is static: `ByteSource.FromObservable(chunks, length)`. |
-| `ByteSource.FromByteObservable`, `FromByteChunks` | `ByteSource.FromObservable(chunks.Select(chunk => (ReadOnlyMemory<byte>)chunk))`. |
+| `new ByteSource(IObservable<byte[]> chunks, length)`, `ByteSource.FromByteObservable(chunks, …)` | `ByteSource` is static: `ByteSource.FromObservable(chunks.Select(chunk => (ReadOnlyMemory<byte>)chunk), length)`. |
+| `new ByteSource(IObservable<IEnumerable<byte>> chunks, length)`, `ByteSource.FromByteChunks(chunks, …)` | `ByteSource.FromObservable(chunks.Select(chunk => (ReadOnlyMemory<byte>)chunk.ToArray()), length)`. |
 | `ByteSource.FromBytes(bytes, bufferSize)` | `FromBytes(bytes)`, which does not copy; a chunk size is `.Rechunk(size)`. |
 | `ByteSource.FromString(text, encoding, bufferSize)` | `FromString(text, encoding)`. |
 | `ByteSource.FromStreamFactory(open, …)` | Kept; the size parameter is `chunkSize`, 64 KiB by default instead of 1 MiB, and a stated length is checked. |

@@ -59,7 +59,7 @@ public sealed class JsonSettingsStore : ISettingsStore
     /// <summary>
     /// Writes <paramref name="instance"/> as JSON to the file at <paramref name="path"/> through a
     /// <see cref="FileReplacement"/>: the file is replaced only once the JSON is whole and on disk, and a failure
-    /// leaves it, and its directory, as they were.
+    /// leaves it as it was and no other file behind.
     /// </summary>
     public Result Save<T>(string path, T instance)
     {

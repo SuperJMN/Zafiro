@@ -34,7 +34,7 @@ public abstract class Sink<T>
     internal abstract SinkRun<T> Open(Maybe<long> length, CancellationToken cancellationToken);
 }
 
-/// <summary>A step of <see cref="Sink.Fold{T}(Func{T}, Fold{T})"/> and its overloads: the state of a run after it takes some bytes.</summary>
+/// <summary>A step of <see cref="Sink.Fold{T}(Func{T}, Fold{T})"/>: the state of a run after it takes some bytes.</summary>
 /// <typeparam name="T">The type of the state.</typeparam>
 /// <param name="state">The state before these bytes.</param>
 /// <param name="bytes">The next bytes of the read, never empty. They are valid only during the call.</param>

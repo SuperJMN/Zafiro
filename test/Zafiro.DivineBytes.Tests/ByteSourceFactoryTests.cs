@@ -5,7 +5,7 @@ using CSharpFunctionalExtensions;
 
 namespace Zafiro.DivineBytes.Tests;
 
-/// <summary>What is particular to one pull factory; what they share is in <see cref="ByteSourceContractTests"/>.</summary>
+/// <summary>What is particular to one factory; what they share is in <see cref="ByteSourceContractTests"/>.</summary>
 public class ByteSourceFactoryTests
 {
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(10);

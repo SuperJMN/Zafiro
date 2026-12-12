@@ -9,7 +9,7 @@ namespace Zafiro.DivineBytes.Tests;
 
 /// <summary>
 /// The contract of <see cref="IByteSource"/> on the pull carrier, <see cref="IByteSource.Chunks"/>, checked for
-/// each pull factory and operator. A later factory or operator adds a case to <see cref="AllFactories"/>.
+/// each factory and operator. A later factory or operator adds a case to <see cref="AllFactories"/>.
 /// </summary>
 public class ByteSourceContractTests
 {
@@ -57,8 +57,8 @@ public class ByteSourceContractTests
         new("FromStreamFactory with a length", 1, true, probe => ByteSource.FromStreamFactory(probe.OpenStream, probe.Content.LongLength, Probe.ChunkSize)),
         new("FromAsyncStreamFactory", 1, false, probe => ByteSource.FromAsyncStreamFactory(probe.OpenStreamAsync, chunkSize: Probe.ChunkSize), OpensInATask: true),
         new("FromAsyncStreamFactory with a length", 1, true, probe => ByteSource.FromAsyncStreamFactory(probe.OpenStreamAsync, probe.Content.LongLength, Probe.ChunkSize), OpensInATask: true),
-        new("FromUri", 1, false, probe => DivineBytes.ByteSource.FromUri(Address, new HttpClient(new Server(probe))), OpensInATask: true),
-        new("FromUri of a string", 1, false, probe => DivineBytes.ByteSource.FromUri(Address.ToString(), new HttpClient(new Server(probe))).Value, OpensInATask: true),
+        new("FromUri", 1, false, probe => ByteSource.FromUri(Address, new HttpClient(new Server(probe))), OpensInATask: true),
+        new("FromUri of a string", 1, false, probe => ByteSource.FromUri(Address.ToString(), new HttpClient(new Server(probe))).Value, OpensInATask: true),
         new("FromWriter", 1, false, probe => ByteSource.FromWriter(probe.Write), OpensInATask: true),
         new("FromWriter with synchronous writes", 1, false, probe => ByteSource.FromWriter(probe.WriteSynchronously), OpensInATask: true),
         new("FromWriter with a length", 1, true, probe => ByteSource.FromWriter(probe.Write, probe.Content.LongLength), OpensInATask: true),
@@ -113,7 +113,7 @@ public class ByteSourceContractTests
         new("Progress with a length", 1, true, probe => LengthSource(probe).Progress(out _)),
         new("FromObservable of ToObservable", 1, false, probe => RoundTrip(StreamSource(probe)), ReleasesAStoppedRead: false),
         new("FromObservable of ToObservable with a length", 1, true, probe => RoundTrip(LengthSource(probe)), ReleasesAStoppedRead: false),
-        new("FromLines of Lines", 1, false, probe => DivineBytes.ByteSource.FromLines(StreamSource(probe).Lines()), Text: LinesText),
+        new("FromLines of Lines", 1, false, probe => ByteSource.FromLines(StreamSource(probe).Lines()), Text: LinesText),
     ];
 
     private static FailingSource[] AllSourcesThatFail =>
@@ -168,9 +168,9 @@ public class ByteSourceContractTests
         new("Count passing through a source that fails", 0, probe => ByteSource.Failed(Probe.Failure).Count(out _)),
         new("Progress of a source that fails", 0, probe => ByteSource.Failed(Probe.Failure).Progress(out _)),
         new("Progress whose observer throws", 1, probe => StreamSource(probe).Progress(Observer.Create<long>(_ => throw new IOException(Probe.Failure)))),
-        new("FromObservable of an observable that fails", 0, _ => DivineBytes.ByteSource.FromObservable(global::System.Reactive.Linq.Observable.Throw<ReadOnlyMemory<byte>>(new IOException(Probe.Failure)))),
+        new("FromObservable of an observable that fails", 0, _ => ByteSource.FromObservable(global::System.Reactive.Linq.Observable.Throw<ReadOnlyMemory<byte>>(new IOException(Probe.Failure)))),
         new("FromObservable of ToObservable of a source that fails", 1, probe => RoundTrip(StreamSource(probe).Append(ByteSource.Failed(Probe.Failure)))),
-        new("FromLines of Lines of a source that fails", 1, probe => DivineBytes.ByteSource.FromLines(StreamSource(probe).Append(ByteSource.Failed(Probe.Failure)).Lines())),
+        new("FromLines of Lines of a source that fails", 1, probe => ByteSource.FromLines(StreamSource(probe).Append(ByteSource.Failed(Probe.Failure)).Lines())),
     ];
 
     private static StatedLength[] AllStatedLengths =>
@@ -181,7 +181,7 @@ public class ByteSourceContractTests
         new("Defer", (probe, length) => ByteSource.Defer(_ => Task.FromResult(Result.Success(StreamSource(probe))), length)),
         new("Using", (probe, length) => ByteSource.Using(probe.OpenLeaseAsync, lease => lease.Content, length)),
         new("FromChunks", (probe, length) => ByteSource.FromChunks(probe.ReadChunks, length)),
-        new("FromObservable", (probe, length) => DivineBytes.ByteSource.FromObservable(
+        new("FromObservable", (probe, length) => ByteSource.FromObservable(
             global::System.Reactive.Linq.Observable.Using(
                 () => (MemoryStream)probe.OpenStream(),
                 stream => global::System.Reactive.Linq.Observable.Return<ReadOnlyMemory<byte>>(stream.ToArray())),
@@ -417,7 +417,7 @@ public class ByteSourceContractTests
     [Fact]
     public async Task FromUri_fails_the_read_when_the_request_fails_naming_the_uri()
     {
-        var source = DivineBytes.ByteSource.FromUri(Address, new HttpClient(new Answer(HttpStatusCode.NotFound)));
+        var source = ByteSource.FromUri(Address, new HttpClient(new Answer(HttpStatusCode.NotFound)));
 
         var failure = await Reads.Failure(source);
 
@@ -431,7 +431,7 @@ public class ByteSourceContractTests
     public async Task FromUri_fails_the_read_of_a_uri_that_is_not_http_without_a_request(string uri)
     {
         var server = new Answer(HttpStatusCode.OK);
-        var source = DivineBytes.ByteSource.FromUri(new Uri(uri, UriKind.RelativeOrAbsolute), new HttpClient(server));
+        var source = ByteSource.FromUri(new Uri(uri, UriKind.RelativeOrAbsolute), new HttpClient(server));
 
         var failure = await Reads.Failure(source);
 
@@ -443,7 +443,7 @@ public class ByteSourceContractTests
     public async Task FromUri_of_a_string_with_another_scheme_fails_the_read_without_a_request()
     {
         var server = new Answer(HttpStatusCode.OK);
-        var source = DivineBytes.ByteSource.FromUri("ftp://example.com/content", new HttpClient(server));
+        var source = ByteSource.FromUri("ftp://example.com/content", new HttpClient(server));
 
         var read = await source.Value.ReadAll().WaitAsync(Guard);
 
@@ -459,7 +459,7 @@ public class ByteSourceContractTests
     {
         var server = new Answer(HttpStatusCode.OK);
 
-        var source = DivineBytes.ByteSource.FromUri(uri, new HttpClient(server));
+        var source = ByteSource.FromUri(uri, new HttpClient(server));
 
         Assert.Contains("Invalid URI", source.Error);
         Assert.Equal(0, server.Requests);
@@ -470,12 +470,12 @@ public class ByteSourceContractTests
     private static IByteSource LengthSource(Probe probe) => ByteSource.FromStreamFactory(probe.OpenStream, probe.Content.LongLength, Probe.ChunkSize);
 
     /// <summary>A source read through Rx and back, through the public <c>FromObservable</c>.</summary>
-    private static IByteSource RoundTrip(IByteSource source) => DivineBytes.ByteSource.FromObservable(source.ToObservable(), source.Length);
+    private static IByteSource RoundTrip(IByteSource source) => ByteSource.FromObservable(source.ToObservable(), source.Length);
 
     private static IByteSource PartSource(Probe probe, Range range, Maybe<long> length = default) => ByteSource.FromStreamFactory(() => probe.OpenStream(range), length, Probe.ChunkSize);
 
     /// <summary>
-    /// A pull factory, the resources one read of its source opens, whether its source has a
+    /// A factory, the resources one read of its source opens, whether its source has a
     /// <see cref="IByteSource.Length"/>, whether it opens them in a task, which waits until the probe lets it
     /// open, the text its source yields, and the resources one read opens when the content fails after its first
     /// chunk every time it is read, and whether a read that stops before its end has released what it opened when
@@ -494,7 +494,7 @@ public class ByteSourceContractTests
         public override string ToString() => Name;
     }
 
-    /// <summary>A pull factory given a length, which opens one resource per read.</summary>
+    /// <summary>A factory given a length, which opens one resource per read.</summary>
     public sealed record StatedLength(string Name, Func<Probe, long, IByteSource> Create)
     {
         public override string ToString() => Name;

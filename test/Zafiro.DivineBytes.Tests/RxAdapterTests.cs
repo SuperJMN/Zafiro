@@ -1,13 +1,12 @@
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
-using RxByteSource = Zafiro.DivineBytes.ByteSource;
 
 namespace Zafiro.DivineBytes.Tests;
 
 /// <summary>
 /// The edges between a source and Rx, used as an Rx consumer and an Rx producer use them:
-/// <see cref="ByteSourceExtensions.ToObservable"/> and the public <see cref="RxByteSource.FromObservable"/>.
+/// <see cref="ByteSourceExtensions.ToObservable"/> and <see cref="ByteSource.FromObservable"/>.
 /// </summary>
 public class RxAdapterTests
 {
@@ -94,7 +93,7 @@ public class RxAdapterTests
     {
         var content = new Probe(Text).Content;
         var subscriptions = new Subscriptions(Chunks(content));
-        var source = RxByteSource.FromObservable(subscriptions.Observable);
+        var source = ByteSource.FromObservable(subscriptions.Observable);
 
         var first = await Reads.All(source);
         var second = await Reads.All(source);
@@ -110,7 +109,7 @@ public class RxAdapterTests
     {
         var content = new Probe(Text).Content;
         var subscriptions = new Subscriptions(Chunks(content).Take(1).Concat(Observable.Throw<ReadOnlyMemory<byte>>(new IOException("the disk failed"))));
-        var source = RxByteSource.FromObservable(subscriptions.Observable);
+        var source = ByteSource.FromObservable(subscriptions.Observable);
 
         var failure = await Reads.Failure(source);
 
@@ -125,7 +124,7 @@ public class RxAdapterTests
     {
         var content = new Probe(Text).Content;
         var subscriptions = new Subscriptions(Chunks(content).Take(1).Concat(Observable.Never<ReadOnlyMemory<byte>>()));
-        var source = RxByteSource.FromObservable(subscriptions.Observable);
+        var source = ByteSource.FromObservable(subscriptions.Observable);
 
         var firstChunk = await Reads.FirstChunk(source);
 
@@ -138,7 +137,7 @@ public class RxAdapterTests
     public async Task A_read_of_FromObservable_cancelled_between_chunks_fails_as_cancelled_and_disposes_its_subscription()
     {
         var subscriptions = new Subscriptions(Chunks(new Probe(Text).Content));
-        var source = RxByteSource.FromObservable(subscriptions.Observable);
+        var source = ByteSource.FromObservable(subscriptions.Observable);
         using var cancellation = new CancellationTokenSource();
 
         await using (var read = source.Chunks.GetAsyncEnumerator(cancellation.Token))
@@ -159,7 +158,7 @@ public class RxAdapterTests
         var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var source = StreamSource(probe).Finally(() => released.TrySetResult());
 
-        var firstChunk = await Reads.FirstChunk(RxByteSource.FromObservable(source.ToObservable()));
+        var firstChunk = await Reads.FirstChunk(ByteSource.FromObservable(source.ToObservable()));
         await released.Task.WaitAsync(Guard);
 
         Assert.Equal(probe.Content[..Probe.ChunkSize], firstChunk);
@@ -185,7 +184,7 @@ public class RxAdapterTests
             return () => disposed = true;
         });
 
-        await Reads.FirstChunk(RxByteSource.FromObservable(observable));
+        await Reads.FirstChunk(ByteSource.FromObservable(observable));
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();

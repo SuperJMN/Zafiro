@@ -99,7 +99,7 @@ Result<string> output = await new Command(Maybe<Serilog.ILogger>.None).Execute("
 - **Removed in this major:** `Zafiro.Actions`, `Zafiro.Works`, `Zafiro.Values`,
   `Zafiro.TopologicalSorting`, `Zafiro.Testing` and several small root-level
   types that had no consumer, and the byte helpers of `Zafiro.Reactive`
-  (`ReactiveData`, `ObservableFactory.UsingAsync`, `WriteTo` and `ToStream` over
+  (the stream readers, the asynchronous `Using`, `WriteTo` and `ToStream` over
   observables of bytes), which `Zafiro.DivineBytes` replaces. Progress is
   `Zafiro.ProgressReporting` and the jobs in `Zafiro.UI`.
 - **Name collisions.** `Not`, `ToSignal` and a few others exist in more than

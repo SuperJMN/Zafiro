@@ -635,6 +635,7 @@ beside the unused API that the audit of #160 lists
 |---|---|
 | `Zafiro.UI.IContentOpener.Open(IObservable<byte>, string)` and `OperatingSystemContentOpener.Open` | Changed: `Open(IByteSource contents, string name)`. |
 | `Zafiro.FileSystem.Mutable.IMutableFile.SetContents(IByteSource, IScheduler? scheduler = null, CancellationToken)` and its implementations in `Zafiro.FileSystem.Local` and `Zafiro.FileSystem.SeaweedFS` | Changed: `SetContents(IByteSource data, CancellationToken cancellationToken = default)`. No `WriteTo` takes a scheduler, so the parameter had nothing to act on. An implementer removes the parameter; a call that passes a scheduler removes the argument. |
+| `Zafiro.FileSystem.Core.DataMixin.Bytes(this IByteSource)` (obsolete) | Removed: `ReadAll()`. No consumer uses it. |
 | `Zafiro.FileSystem.Local.File.Bytes`, `File.Length` | Removed: never assigned and never read. The content is `GetContents()`. |
 | The `PackageReference`s of `Zafiro` to `Microsoft.Reactive.Testing` and `System.IO.Pipelines` | Removed with their only users, `Zafiro.Testing` and `ObservableMixin.ToStream`. A consumer that used either package through `Zafiro` references it itself. |
 | The packages `Zafiro.FileSystem.Dynamic` and `Zafiro.FileSystem.Sftp` | No longer published; their code is removed (#160). |

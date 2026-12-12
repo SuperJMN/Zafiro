@@ -21,12 +21,6 @@ internal class NotificationBuilder<T>
         return this;
     }
 
-    public NotificationBuilder<T> OnError(Exception exception, long time)
-    {
-        notifications.Add(new Recorded<Notification<T>>(time, Notification.CreateOnError<T>(exception)));
-        return this;
-    }
-
     public IEnumerable<Recorded<Notification<T>>> Build()
     {
         return notifications.AsReadOnly();

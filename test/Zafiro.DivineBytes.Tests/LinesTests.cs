@@ -158,7 +158,7 @@ public class LinesTests
     {
         string[] lines = ["first", "", "ñandú €", "last"];
 
-        var read = await All(DivineBytes.ByteSource.FromLines(Async(lines)).Lines());
+        var read = await All(ByteSource.FromLines(Async(lines)).Lines());
 
         Assert.Equal(lines, read);
     }
@@ -166,7 +166,7 @@ public class LinesTests
     [Fact]
     public async Task FromLines_encodes_each_line_followed_by_the_new_line_in_the_encoding()
     {
-        var source = DivineBytes.ByteSource.FromLines(Async(["über", "ñu"]), Encoding.Unicode, "\r\n");
+        var source = ByteSource.FromLines(Async(["über", "ñu"]), Encoding.Unicode, "\r\n");
 
         var bytes = await Reads.All(source);
 
@@ -177,7 +177,7 @@ public class LinesTests
     [Fact]
     public async Task FromLines_of_no_lines_is_empty()
     {
-        var bytes = await Reads.All(DivineBytes.ByteSource.FromLines(Async([])));
+        var bytes = await Reads.All(ByteSource.FromLines(Async([])));
 
         Assert.Empty(bytes);
     }

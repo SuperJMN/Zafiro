@@ -68,7 +68,9 @@ public class ResultTests
         chunks.OnNext(1);
         chunks.OnError(new InvalidOperationException("boom"));
 
-        results.Select(result => result.IsSuccess ? result.Value.ToString() : result.Error).Should().Equal("1", "boom");
+        results.Should().HaveCount(2);
+        results[0].Value.Should().Be(1);
+        results[1].Error.Should().Be("boom");
         releasedWhenEmitted.Should().Equal(false, true);
     }
 }

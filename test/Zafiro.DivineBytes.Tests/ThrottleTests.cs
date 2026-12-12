@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Microsoft.Extensions.Time.Testing;
 
@@ -66,6 +67,19 @@ public class ThrottleTests
     }
 
     [Fact]
+    public async Task The_time_the_source_takes_to_give_a_chunk_overlaps_the_wait()
+    {
+        const long rate = 8;
+        var time = new SteppedTime();
+        var source = ByteSource.FromChunks(cancellationToken => SlowChunks(10, TimeSpan.FromSeconds(0.5), time, cancellationToken)).Throttle(rate, time);
+
+        var handedOut = await time.Read(source).WaitAsync(Guard);
+
+        // Each 8-byte chunk takes half a second to come and a second at the rate: one second apart, the first at 0.5 s.
+        Assert.Equal(Enumerable.Range(0, 10).Select(second => TimeSpan.FromSeconds(second + 0.5)), handedOut.Select(step => step.Elapsed));
+    }
+
+    [Fact]
     public async Task A_read_cancelled_while_it_waits_is_cancelled_and_has_released_the_source()
     {
         var probe = new Probe(Text);
@@ -92,6 +106,16 @@ public class ThrottleTests
     }
 
     private static IByteSource StreamSource(Probe probe) => ByteSource.FromStreamFactory(probe.OpenStream, chunkSize: Probe.ChunkSize);
+
+    /// <summary>Chunks of <see cref="Probe.ChunkSize"/> bytes, each given <paramref name="latency"/> after it is asked for.</summary>
+    private static async IAsyncEnumerable<ReadOnlyMemory<byte>> SlowChunks(int count, TimeSpan latency, TimeProvider time, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            await Task.Delay(latency, time, cancellationToken);
+            yield return new byte[Probe.ChunkSize];
+        }
+    }
 
     /// <summary>Asserts that the chunks of every window of consecutive steps hold at most the rate times the window plus its largest chunk.</summary>
     private static void AssertEveryWindowWithinTheRate(IReadOnlyList<Step> steps, long rate)
@@ -133,7 +157,8 @@ public class ThrottleTests
             while (await Next(chunks))
             {
                 steps.Add(new Step(chunks.Current, GetElapsedTime(start)));
-                Advance(steps.Count == 1 ? holdFirstChunk : TimeSpan.Zero);
+                Advance(holdFirstChunk);
+                holdFirstChunk = TimeSpan.Zero;
             }
 
             return steps;

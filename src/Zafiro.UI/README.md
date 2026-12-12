@@ -100,7 +100,7 @@ manager.Add(new Job("export", "Export", new Icon(), Observable.Never(""), execut
 
 - **Maintained and tested:** commands, sections, navigation, shell and wizards
   (see `test/Zafiro.Tests/UI`). They are what Zafiro.Avalonia builds on.
-- **Not yet tested:** jobs, `Zafiro.UI.Fields` and `Zafiro.UI.ObjectEditor`.
+- **Not yet tested:** jobs and `Zafiro.UI.Fields`.
 - **ReactiveUI is required.** Navigation uses `RxSchedulers.MainThreadScheduler`
   by default, so configure ReactiveUI for your UI framework before navigating.
 - **Results everywhere.** Navigation returns `Task<Result<Unit>>`; a failure to

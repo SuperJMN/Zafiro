@@ -114,46 +114,6 @@ public class ContainerTests
         Assert.Equal((TestMetadataResolver.OtherFile, 40), (docs.Files.Single().Permissions.ToPermission(), docs.Files.Single().OwnerId));
     }
 
-#pragma warning disable CS0618 // The obsolete shims keep working until they are removed
-    [Fact]
-    public void The_obsolete_NamedContainer_is_a_Container()
-    {
-        var file = File("a.txt");
-        var subcontainer = new Container("sub");
-
-        Container fromLists = new NamedContainer("dir", [file], [subcontainer]);
-        Container fromContents = new NamedContainer("dir", file, subcontainer);
-
-        Assert.Equal(("dir", "dir"), (fromLists.Name, fromContents.Name));
-        Assert.Equal([file], fromLists.Resources);
-        Assert.Equal([subcontainer], fromLists.Subcontainers);
-        Assert.Equal([file], fromContents.Resources);
-        Assert.Equal([subcontainer], fromContents.Subcontainers);
-    }
-
-    [Fact]
-    public async Task The_obsolete_NamedByteSource_is_a_Resource_that_exposes_its_source()
-    {
-        var source = ByteSource.FromString("content");
-
-        var named = new NamedByteSource("a.txt", source);
-        Resource resource = named;
-
-        Assert.Equal("a.txt", resource.Name);
-        Assert.Same(source, named.Source);
-        Assert.Equal(source.Length, resource.Length);
-        Assert.Equal("content", (await resource.ReadAllText()).Value);
-    }
-
-    [Fact]
-    public void The_obsolete_Children_of_a_unix_directory_are_its_subdirectories_and_then_its_files()
-    {
-        var tree = Site().ToUnixDirectory();
-
-        Assert.Equal(["assets", "index.html"], tree.Children.Select(c => c.Name));
-    }
-#pragma warning restore CS0618
-
     private static RootContainer Site()
     {
         return new RootContainer(

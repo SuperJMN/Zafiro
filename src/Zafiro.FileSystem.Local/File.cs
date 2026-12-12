@@ -1,4 +1,3 @@
-using System.Reactive.Concurrency;
 using Zafiro.DivineBytes;
 using Zafiro.FileSystem.Core;
 using Zafiro.FileSystem.Mutable;
@@ -14,18 +13,15 @@ public class File : IMutableFile
 
     public IFileInfo FileInfo { get; }
 
-    public IObservable<byte[]> Bytes { get; }
-    public long Length { get; }
-
     public string Name => FileInfo.Name;
 
     /// <summary>
     /// Replaces the file's content with <paramref name="data"/> only once every byte is written: on failure or
     /// cancellation the file is as it was, absent or with its previous content. See
-    /// <see cref="ByteSourceExtensions.WriteTo(IByteSource, IFileInfo, TimeSpan?, IScheduler?, CancellationToken)"/>.
+    /// <see cref="ByteSourceExtensions.WriteTo(IByteSource, IFileInfo, CancellationToken)"/>.
     /// </summary>
-    public Task<Result> SetContents(IByteSource data, IScheduler? scheduler, CancellationToken cancellationToken = default)
-        => data.WriteTo(FileInfo, chunkReadTimeout: default, scheduler, cancellationToken);
+    public Task<Result> SetContents(IByteSource data, CancellationToken cancellationToken = default)
+        => data.WriteTo(FileInfo, cancellationToken);
 
     public async Task<Result<IByteSource>> GetContents()
     {

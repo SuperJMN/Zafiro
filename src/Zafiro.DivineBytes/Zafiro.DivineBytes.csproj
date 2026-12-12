@@ -16,10 +16,4 @@
     <ItemGroup>
         <PackageReference Include="System.IO.Hashing"/>
     </ItemGroup>
-    <!-- The pull core is internal until the cut (#185). Only assemblies that are built and run with this one reach
-         it, never a published package: see docs/DivineBytes-pull-core.md, section 9. -->
-    <ItemGroup>
-        <InternalsVisibleTo Include="Zafiro.DivineBytes.Tests"/>
-        <InternalsVisibleTo Include="Zafiro.DivineBytes.Benchmarks"/>
-    </ItemGroup>
 </Project>

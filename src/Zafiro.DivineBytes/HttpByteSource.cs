@@ -31,19 +31,6 @@ internal static class HttpByteSource
     }
 
     /// <summary>
-    /// The source of the obsolete entry points, over <see cref="IByteSource.Bytes"/>: a cold source over the
-    /// content of <paramref name="uri"/>, whose every subscription sends its own request with
-    /// <paramref name="client"/>, which it cancels if it is disposed first, and disposes the response when it
-    /// completes, fails or is disposed. Its length is unknown, since it is known only once a request is answered.
-    /// The source of <see cref="Pull.ByteSource.FromUri(Uri, HttpClient)"/> is the same one over
-    /// <see cref="IByteSource.Chunks"/>.
-    /// </summary>
-    public static IByteSource Create(Uri uri, HttpClient client)
-    {
-        return ByteSource.FromAsyncStreamFactory(cancellationToken => Open(client, uri, cancellationToken), Maybe<long>.None);
-    }
-
-    /// <summary>
     /// Sends a request for <paramref name="uri"/> and returns the body of its successful response, as a stream that
     /// disposes the response. A failure that is not the cancellation of <paramref name="cancellationToken"/> is an
     /// <see cref="HttpRequestException"/> that names the URI, with the cause as its inner exception.

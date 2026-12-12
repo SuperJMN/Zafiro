@@ -47,7 +47,7 @@ public static class ByteSourcePipelineExtensions
             }
             catch (Exception exception)
             {
-                return Pull.ReadFailure.ToResult<T>(exception);
+                return ReadFailure.ToResult<T>(exception);
             }
         }
     }
@@ -125,11 +125,11 @@ public static class ByteSourcePipelineExtensions
         var first = new TaskCompletionSource<Result<T>>(TaskCreationOptions.RunContinuationsAsynchronously);
         result = first.Task;
 
-        return new Pull.ChunkSource(Read, source.Length);
+        return new ChunkSource(Read, source.Length);
 
         async IAsyncEnumerable<ReadOnlyMemory<byte>> Read([EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            var read = new Pull.TeeRead<T>(source, sink, first, cancellationToken);
+            var read = new TeeRead<T>(source, sink, first, cancellationToken);
             await using (read.ConfigureAwait(false))
             {
                 while (await read.Next().ConfigureAwait(false))

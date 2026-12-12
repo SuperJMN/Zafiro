@@ -1,5 +1,4 @@
-﻿using System.Reactive.Concurrency;
-using Zafiro.CSharpFunctionalExtensions;
+﻿using Zafiro.CSharpFunctionalExtensions;
 using Zafiro.DivineBytes;
 using Zafiro.Reactive;
 
@@ -13,7 +12,7 @@ public class File(Path path, ISeaweedFS seaweedFS) : IMutableFile
     public string Name => Path.Name();
     public bool IsHidden => false;
 
-    public Task<Result> SetContents(IByteSource data, IScheduler? scheduler = null, CancellationToken cancellationToken = default)
+    public Task<Result> SetContents(IByteSource data, CancellationToken cancellationToken = default)
     {
         return SeaweedFS.Upload(Path, data.ToStream(), cancellationToken);
     }
@@ -21,7 +20,7 @@ public class File(Path path, ISeaweedFS seaweedFS) : IMutableFile
     public Task<Result<IByteSource>> GetContents()
     {
         return SeaweedFS.GetFileMetadata(Path)
-            .Map(_ => ByteSource.FromAsyncStreamFactory(Download));
+            .Map(_ => ByteSource.FromAsyncStreamFactory(_ => Download()));
     }
 
     private async Task<Stream> Download()

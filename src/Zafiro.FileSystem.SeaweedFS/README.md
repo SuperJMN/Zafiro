@@ -20,6 +20,7 @@ var root = await fs.GetDirectory(fs.InitialPath);   // the Filer's root
 
 ## What to expect
 
-- **Experimental.** It has no automated tests in this repository.
+- **Experimental.** Its tests in this repository run against a mocked Filer
+  client; none runs against a SeaweedFS server.
 - `GetTemporaryDirectory` is not implemented and throws
   `NotImplementedException`.

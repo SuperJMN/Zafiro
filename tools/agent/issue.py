@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read an issue; claim, review, gate, publish and clean up the work on it; add issues to a roadmap, read and write a
+"""Read an issue; claim, submit, gate, publish and clean up the work on it; add issues to a roadmap, read and write a
 roadmap's state comment, write an issue's design comment, record what blocks an issue and leave a finding on another
 open issue, as docs/workflow/Claiming.md says. tools/agent/flow.json, beside this file, configures it for the
 repository: its name, the default branch and the merge gate.
@@ -16,8 +16,7 @@ files into a directory of your own:
   python3 $TMP/issue.py claim 1298 bank-crossing
   python3 $TMP/issue.py submit -m "Fix ..."
   python3 $TMP/issue.py submit
-  python3 $TMP/issue.py submit -m "Apply the review's nits" --nits
-  python3 $TMP/issue.py submit --choice redesign --why-file $TMP/why.md
+  python3 $TMP/issue.py wait gate-1
   python3 $TMP/issue.py start publish -- python3 $TMP/issue.py publish --title "..." --body-file pr.md
   python3 $TMP/issue.py wait publish
   python3 $TMP/issue.py cleanup 1298
@@ -29,13 +28,12 @@ files into a directory of your own:
   python3 $TMP/issue.py design 1570 --body-file $TMP/design.md
   python3 $TMP/issue.py note 1629 --from 1570 --body-file finding.md
   python3 tools/agent/issue.py pick --roadmap 1354 --exclude 1562 --running 1570
-  python3 $TMP/issue.py watch <session id>
-  python3 $TMP/issue.py usage <session id> [--json]
+  python3 tools/agent/issue.py carry
   python3 tools/agent/issue.py labels
 
 Each command's --help says what it does, where it runs and what it refuses.
 
-Exit codes: 0 done, 1 the gate, a review or a git or gh step failed, 2 bad usage or a precondition does not hold (the
+Exit codes: 0 done, 1 the gate or a git or gh step failed or is owed, 2 bad usage or a precondition does not hold (the
 message says which), 3 the work is taken (another session holds the issue, or its roadmap already has its claims), 4
 merging the default branch conflicts, 124 a wait ran out: run the command again.
 """
@@ -61,6 +59,7 @@ import subprocess
 import tempfile
 import textwrap
 import time
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -79,9 +78,7 @@ claim, from any checkout, checks that the work is free and starts it:
   .claude/worktrees/<issue>-<name> on agent/<issue>-<name> from a freshly fetched origin default branch;
 - work a released claim kept (cleanup --release) is the issue's one agent branch, with no session in its worktree,
   when the last of the issue's claim and release comments is a release: claim takes it up, keeps its branch and name,
-  and merges the default branch into it when that merges cleanly;
-- under a roadmap, it prints each other claimed sub-issue, its branch and its design comment, so that a design that
-  shares a format with it starts from it.
+  and merges the default branch into it when that merges cleanly.
 A machine-wide lock keeps two sessions from claiming at the same time.
 """,
     "pick": """\
@@ -102,34 +99,22 @@ labels, dependencies and sub-issue lists and git's worktrees and branches, never
 - busy: each open issue's worktree outside --running, whether a session works in it, and the files it changes.
 """,
     "submit": """\
-submit, in an issue's worktree, carries a version of the change from a commit to its review and its merge gate. Each
-run takes the steps the issue's state asks for until one needs the author, prints what the author owes and exits;
-after --seconds it exits 124 and the next run takes up the same state. Its record is submit.json in the issue's
-directory. A version is a commit, its review round and its gate.
-- With -m it first commits the whole tree (git add --all). With --nits too, the commit only applies the nits of the
-  last round's READY TO MERGE report: it joins that version, opens no round, and the version's gate starts again.
-  After a NOT READY report, -m with nothing to commit makes an empty commit, so that a round opens on findings the
-  author declines (the brief says why).
-- While the last round's report (review-<v>.md, which the reviewer writes) is not written, it waits for it, then prints
-  it. A report that says NOT READY exits 1: fix each finding at every site of its type and run submit -m.
-- After a READY TO MERGE report on HEAD, it waits for the version's gate job (gate-<n>) and says to publish when it
-  passed; a failed gate exits 1 (fix it with submit -m, which opens a round), a merge conflict 4.
-- Otherwise it opens version <v> on HEAD: the tree must be clean, HEAD must have commits on top of the default branch
-  and must merge with it (exit 4 otherwise, naming the paths: merge it and commit the merge with submit -m). It
-  starts the version's gate job, stopping an earlier gate of the issue that still runs, and prints the round's brief
-  with gaps, which the author writes to brief-<v>.md with its gaps filled and sends to the reviewer.
-From round 4 on, after a report that did not say READY TO MERGE, another patch is not a round: it needs --choice
-(redesign or narrow) and --why-file, which it writes on the issue before it opens the round.
+submit, in an issue's worktree, hands the version at HEAD to review: with -m it first commits the whole tree (git add
+--all). HEAD must have commits on top of the default branch and merge with it (exit 4 otherwise, naming the paths:
+merge it and commit the merge with submit -m). It starts the version's merge gate as the job gate-<v>, stopping an
+earlier gate of the issue that still runs, and prints, without waiting, the context to send to the reviewer and the
+reviewer's session id. With HEAD unchanged since the last version, it prints that version's gate status instead
+(exit 1 when the gate failed), unless the gate died without an exit code, which it starts again. Its record is
+submit.json in the issue's directory.
 """,
     "gate": """\
-gate <commit>, run inside the issue's worktree as submit's job gate-<n>, runs the merge gate on the commit merged
+gate <commit>, run inside the issue's worktree as submit's job gate-<v>, runs the merge gate on the commit merged
 with the origin default branch, as publish would test it. It exits 4 when that merge conflicts.
 """,
     "publish": """\
-publish, run inside the issue's worktree on committed work, refuses unless submit's last version had a READY TO
-MERGE report and HEAD holds nothing since it but commits of the default branch and clean merges of it (a merge that
-resolves a conflict needs a round: commit it with submit -m). It merges the origin default branch
-into the branch when it moved (a conflict exits 4), runs the merge gate on that final code (flow.json's gate, in a
+publish, run inside the issue's worktree on committed work, refuses while HEAD holds commits since submit's last
+version (merges of the default branch aside) or that version's gate job runs or failed. It merges the origin default
+branch into the branch when it moved (a conflict exits 4), runs the merge gate on that final code (flow.json's gate, in a
 detached checkout of its own, under a machine-wide lock; none when a gate already passed on the same tree and default
 branch), pushes, opens or reuses the pull request (its body gets the production lines), squash-merges exactly the
 tested commit, closes the issue and removes agent:claimed. While GitHub has not merged yet and the pull request can
@@ -162,7 +147,7 @@ body over 3000 bytes is refused.
 """,
     "design": """\
 design writes the body file as the issue's design comment (first line <!-- design -->): it creates it, or replaces
-its body. Under a roadmap it then prints the other claimed sub-issues as claim does.
+its body.
 """,
     "read": """\
 read prints an issue in one call: a header (title, state, labels, parent), its body and its comments, numbered K/N
@@ -186,16 +171,10 @@ wait returns when the named job ends, printing the log's last lines and `<name> 
 job's code. After --seconds with the job still running it exits 124: run it again. Run it as a Bash call with a
 timeout of 600000.
 """,
-    "watch": """\
-watch <session>, from any directory, is how batch waits on a headless session it started: the claude process whose
-arguments hold the session id. It returns 0 once that ended, 124 after --seconds with it running, and 3 when none of
-the session's transcripts changed for 20 minutes the machine was awake: it then ends the session (a stall).
-""",
-    "usage": """\
-usage prints one line for a Claude Code session: its wall-clock hours, the hours it waited on jobs alone and the
-minutes submit waited for the reviewer's reports, tokens per model, the cost at API prices, the review rounds submit
-opened and the scouts it launched. --json prints one object with line, cost, reviews, scouts, hours, waiting, review
-(in hours) and ended. batch runs it after each session.
+    "carry": """\
+carry, from any checkout, prints as one JSON object (token, merges) the merges of earlier batch runs that no design
+review read and that no take of the last 72 hours holds, and records this take. batch.py runs it at its start; the
+run records it writes in .git/<slug>-batch-results/ settle the take.
 """,
     "labels": """\
 labels creates the labels the flow uses that the repository lacks.
@@ -246,11 +225,7 @@ REPOSITORY_FILE = "repository"
 JOB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 WAIT_SECONDS = 540
 POLL_SECONDS = 1
-WATCH_SECONDS = 270
-APPEAR_SECONDS = 30
-STALL_SECONDS = 20 * 60
 STOP_GRACE = 30
-STALLED = 3
 LOG_TAIL_LINES = 40
 PROC = Path("/proc")
 SESSION_COMMAND = "claude"
@@ -264,9 +239,6 @@ PICK_SHOWN = 5
 GITHUB_ATTEMPTS = 5
 GITHUB_PAUSE_SECONDS = 20
 GATE_ROUNDS = 3
-FREE_ROUNDS = 3
-ROUND_CHOICES = ("redesign", "narrow")
-READY = "READY TO MERGE"
 SUBMIT_RECORD = "submit.json"
 GATE_RECORD = "gate-passed.json"
 GATE_FAILED = "gate-failed.json"
@@ -276,16 +248,9 @@ MERGE_CONFLICTS = 4
 MERGE_TRIES = 30
 MERGE_PAUSE_SECONDS = 30
 MERGE_BLOCKED = ("BEHIND", "BLOCKED", "DIRTY", "DRAFT")
-# API prices in dollars per million tokens; a cache write costs 1.25 times the input (five minutes) or 2 times (one hour).
-PRICES = {
-    "claude-opus-5-5": {"input": 4, "cache_read": 0.20, "output": 20},
-    "claude-sonnet-5-5": {"input": 2, "cache_read": 0.20, "output": 10},
-    "claude-haiku-5-5": {"input": 0.10, "cache_read": 0.01, "output": 0.50},
-    "claude-fable-5-2": {"input": 8, "cache_read": 0.20, "output": 40},
-}
-PROJECTS = Path.home() / ".claude" / "projects"
-JOB_WAITS = "flow-job-waits.jsonl"
-REVIEWS = "flow-reviews.jsonl"
+BATCH_RESULTS = "batch-results"
+CARRY_LEDGER = "carry.jsonl"
+TAKE_HOURS = 72
 OPERATION_MARKERS = ("MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer")
 
 
@@ -388,25 +353,15 @@ def main(argv: list[str]) -> int:
     pick_scope.add_argument("--issues", type=int, nargs="+", metavar="N")
     pick_parser.add_argument("--exclude", type=int, nargs="*", default=[], metavar="N")
     pick_parser.add_argument("--running", type=int, nargs="*", default=[], metavar="N")
-    usage_parser = command("usage", help="print a Claude Code session's hours, tokens, cost and review rounds")
-    usage_parser.add_argument("session")
-    usage_parser.add_argument("--projects", type=Path)
-    usage_parser.add_argument("--json", action="store_true")
+    command("carry", help="print the merges of earlier batch runs that no design review read, and take them")
     start_parser = command("start", usage="%(prog)s name -- command ...", help="run a command detached, as a job of this issue")
     start_parser.add_argument("name")
     start_parser.add_argument("misplaced", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
-    submit_parser = command("submit", help="carry this issue's version to review and gate, and say what the author owes")
+    submit_parser = command("submit", help="commit (with -m), start the version's gate job and print the reviewer context")
     submit_parser.add_argument("-m", "--message", help="commit the whole tree with this message first")
-    submit_parser.add_argument("--nits", action="store_true", help="with -m: the commit only applies a READY TO MERGE report's nits")
-    submit_parser.add_argument("--choice", choices=ROUND_CHOICES)
-    submit_parser.add_argument("--why-file", type=Path)
-    submit_parser.add_argument("--seconds", type=float, default=WAIT_SECONDS)
     wait_parser = command("wait", help="wait for a job of this issue to end")
     wait_parser.add_argument("name")
     wait_parser.add_argument("--seconds", type=float, default=WAIT_SECONDS)
-    watch_parser = command("watch", help="wait for a headless session to end, ending it when it stalls")
-    watch_parser.add_argument("session")
-    watch_parser.add_argument("--seconds", type=float, default=WATCH_SECONDS)
     command("labels", help="create the labels the flow uses")
     command("enter-check", help="EnterWorktree's PreToolUse hook")
     # start's job wrapper: run-job <exit file> -- <command>.
@@ -421,15 +376,11 @@ def main(argv: list[str]) -> int:
         if args.command == "wait":
             return wait(Path.cwd(), args.name, args.seconds)
         if args.command == "submit":
-            if args.nits and args.message is None:
-                submit_parser.error("--nits commits the nits, so it needs -m")
-            return submit(Path.cwd(), args.message, args.nits, args.choice, args.why_file, args.seconds)
-        if args.command == "watch":
-            return watch(args.session, args.seconds)
+            return submit(Path.cwd(), args.message)
         if args.command == "enter-check":
             return enter_check(hook_input())
-        if args.command == "usage":
-            return usage(args.projects or PROJECTS, args.session, args.json)
+        if args.command == "carry":
+            return carry(main_checkout(Path.cwd()))
         if args.command == "pick":
             return pick(main_checkout(Path.cwd()), args.roadmap, args.outside, args.issues, args.exclude, args.running)
         if args.command == "claim":
@@ -485,11 +436,6 @@ def locked(path: Path, waiting: str):
         yield
 
 
-def append_line(path: Path, entry: dict) -> None:
-    with open(path, "a", encoding="utf-8") as file:
-        file.write(json.dumps(entry) + "\n")
-
-
 def recorded(path: Path) -> dict | None:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -534,12 +480,12 @@ def claim_locked(root: Path, issue: int, name: str) -> None:
         branch = kept.branch
         worktree = kept.worktree or root / WORKTREES / branch.removeprefix(BRANCH_PREFIX)
     parent = parent_issue(root, details)
-    siblings = claimed_siblings(root, issue, parent)
+    siblings = [entry for entry in roadmap_claims(listed(root, f"{parent['url']}/sub_issues")) if entry["number"] != issue] \
+        if ROADMAP_LABEL in label_names(parent) else []
     if len(siblings) >= config()["roadmap_claims"]:
         names = ", ".join(f"#{entry['number']}" for entry in siblings)
         raise Refused(f"Roadmap #{parent['number']} already has {len(siblings)} claimed sub-issues ({names}); pick another issue "
                       "or wait for one to end.", 3)
-    report = sibling_report(root, parent, siblings, machine)
 
     directory = make_issue_directory(root, branch)
     gh(root, "issue", "edit", str(issue), "--add-label", CLAIM_LABEL)
@@ -561,8 +507,6 @@ def claim_locked(root: Path, issue: int, name: str) -> None:
     print(f"Directory: {directory} (holds origin's issue.py and flow.json; cleanup removes it)")
     if kept is not None:
         print(take_up(worktree, branch))
-    if report:
-        print(report)
 
 
 def released_work(root: Path, issue: int, work: Sequence[Work]) -> Work | None:
@@ -612,24 +556,6 @@ def make_issue_directory(root: Path, branch: str) -> Path:
     (directory / CONFIG_FILE).write_text(flow + "\n")
     (directory / REPOSITORY_FILE).write_text(gh(root, "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner") + "\n")
     return directory
-
-
-def claimed_siblings(root: Path, issue: int, parent: dict) -> list[dict]:
-    if ROADMAP_LABEL not in label_names(parent):
-        return []
-    return [entry for entry in roadmap_claims(listed(root, f"{parent['url']}/sub_issues")) if entry["number"] != issue]
-
-
-def sibling_report(root: Path, parent: dict, siblings: list[dict], machine: Sequence[Work]) -> str:
-    if not siblings:
-        return ""
-    lines = [f"Claimed sub-issues of roadmap #{parent['number']} besides this one; align with their design when yours shares a format:"]
-    for entry in siblings:
-        refs = [ref for work in machine if work.issue == entry["number"] for ref in work.refs]
-        lines += [f"  #{entry['number']} {entry['title']}",
-                  f"    branch: {', '.join(refs) or 'none on this machine or on origin'}",
-                  f"    design: {design_comment_url(root, entry['number']) or 'none yet'}"]
-    return "\n".join(lines)
 
 
 def roadmap_claims(sub_issues: list[dict]) -> list[dict]:
@@ -698,7 +624,7 @@ def publish_locked(worktree: Path, title: str, body_file: Path, meets: Sequence[
     if merged is not None:
         print(f"#{merged} already merged this branch; finishing the issue.")
         return finish(root, issue, branch, merged, notes)
-    if refusal := unreviewed(root, branch):
+    if refusal := unsettled_version(root, branch):
         raise Refused(refusal)
     for closed in (*reversed(notes), issue):
         body = with_closing_reference(body, closed)
@@ -710,37 +636,6 @@ def publish_locked(worktree: Path, title: str, body_file: Path, meets: Sequence[
     number = open_pull_request(root, branch, title, body)
     merge_pull_request(root, number, tested)
     return finish(root, issue, branch, number, notes)
-
-
-def unreviewed(root: Path, branch: str) -> str | None:
-    """Why publish must not merge HEAD yet, by submit's record; None when the last version's report said READY TO MERGE
-    and HEAD holds nothing since but merges of the default branch."""
-    state = recorded(issue_directory(branch) / SUBMIT_RECORD)
-    if not state or not state.get("versions"):
-        return "No version of this issue was reviewed: hand it to review with submit first."
-    last = state["versions"][-1]
-    if not report_ready(last):
-        return f"Round {len(state['versions'])}'s report ({last['report']}) does not say {READY}: run submit."
-    head = git(root, "rev-parse", "HEAD")
-    if head != last["commit"]:
-        if not is_ancestor(root, last["commit"], head):
-            return "HEAD does not contain the reviewed version: run submit."
-        if extra := git(root, "rev-list", "--no-merges", f"{last['commit']}..{head}", f"^{upstream()}"):
-            return f"HEAD holds {len(extra.splitlines())} commit(s) that no review read: run submit."
-        for merge in git(root, "rev-list", "--merges", f"{last['commit']}..{head}", f"^{upstream()}").splitlines():
-            if not clean_merge(root, merge):
-                return (f"The merge {merge[:12]} holds changes of its own (a resolved conflict), which no review read: "
-                        "run submit, which opens a round on it.")
-    return None
-
-
-def clean_merge(root: Path, merge: str) -> bool:
-    """Whether a merge commit's tree is what git merges its two parents into, with nothing added by hand."""
-    parents = git(root, "rev-list", "--parents", "-n", "1", merge).split()[1:]
-    if len(parents) != 2:
-        return False
-    automatic = subprocess.run(["git", "merge-tree", "--write-tree", "--no-messages", *parents], cwd=root, capture_output=True, text=True)
-    return automatic.returncode == 0 and automatic.stdout.split()[0] == git(root, "rev-parse", f"{merge}^{{tree}}")
 
 
 def met_notes(root: Path, issue: int | None, meets: Sequence[tuple[int, Path]], merged: bool) -> dict[int, str]:
@@ -1205,18 +1100,14 @@ def stop_jobs(directory: Path) -> None:
 def wait(directory: Path, name: str, seconds: float) -> int:
     deadline = time.monotonic() + seconds
     check = job_check(directory, name)
-    started = time.time()
-    try:
-        while True:
-            code = check()
-            if code is not None:
-                return code
-            if time.monotonic() >= deadline:
-                print(f"{name} did not end within {seconds:g} s; run wait again.", file=sys.stderr)
-                return 124
-            time.sleep(POLL_SECONDS)
-    finally:
-        record_job_wait(started, time.time(), [jobs_directory(directory) / name])
+    while True:
+        code = check()
+        if code is not None:
+            return code
+        if time.monotonic() >= deadline:
+            print(f"{name} did not end within {seconds:g} s; run wait again.", file=sys.stderr)
+            return 124
+        time.sleep(POLL_SECONDS)
 
 
 def job_check(directory: Path, name: str):
@@ -1271,290 +1162,89 @@ def print_tail(log: Path) -> None:
             print(line)
 
 
-# watch
-
-
-def watch(session: str, seconds: float) -> int:
-    """Waits until the session's process ends, or ends it once its transcripts stalled."""
-    deadline = time.monotonic() + seconds
-    appear = time.monotonic() + APPEAR_SECONDS
-    while (pid := session_process(session)) is None and time.monotonic() < appear:
-        time.sleep(POLL_SECONDS)
-    if pid is None:
-        print(f"no claude process of session {session} runs: it ended or never started.")
-        return 0
-    while (started := process_start(pid)) is not None:
-        files = [file for transcript in transcripts_of(PROJECTS, session)
-                 for file in (transcript, *(transcript.parent / session).rglob("*.jsonl"))]
-        idle = silence(session, max([started, *(file.stat().st_mtime for file in files)]))
-        if idle >= STALL_SECONDS:
-            for number in (signal.SIGTERM, signal.SIGKILL):
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(pid, number)
-                end = time.monotonic() + STOP_GRACE
-                while process_start(pid) is not None and time.monotonic() < end:
-                    time.sleep(POLL_SECONDS)
-                if process_start(pid) is None:
-                    break
-            print(f"session {session} stalled: no transcript of it changed for {idle / 60:.0f} min the machine was awake, so watch ended it.")
-            return STALLED
-        if time.monotonic() >= deadline:
-            print(f"session {session} still runs after {seconds:g} s; run watch again.", file=sys.stderr)
-            return 124
-        time.sleep(POLL_SECONDS)
-    return 0
-
-
-def silence(session: str, changed: float) -> float:
-    """The seconds the machine was awake since the session's latest change; a sleep of the machine froze the session too."""
-    store = Path(__file__).resolve().parent / f"watch-{session}.json"
-    now, asleep = time.time(), slept()
-    with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
-        seen = json.loads(store.read_text(encoding="utf-8"))
-        if abs(seen["changed"] - changed) < 1:
-            return now - changed - (asleep - seen["slept"])
-    store.write_text(json.dumps({"changed": changed, "slept": asleep}), encoding="utf-8")
-    return now - changed
-
-
-def slept() -> float:
-    return time.clock_gettime(time.CLOCK_BOOTTIME) - time.clock_gettime(time.CLOCK_MONOTONIC)
-
-
-def session_process(session: str) -> int | None:
-    for pid in session_pids():
-        with contextlib.suppress(OSError):
-            if session.encode() in (PROC / str(pid) / "cmdline").read_bytes().split(b"\0"):
-                return pid
-    return None
-
-
-def process_start(pid: int) -> float | None:
-    """The epoch seconds the process started; None once it ended, a zombie included."""
-    with contextlib.suppress(OSError, IndexError, ValueError):
-        stat = (PROC / str(pid) / "stat").read_text()
-        fields = stat[stat.rindex(")") + 2:].split()
-        if fields[0] != "Z":
-            return time.time() - time.clock_gettime(time.CLOCK_BOOTTIME) + int(fields[19]) / os.sysconf("SC_CLK_TCK")
-    return None
-
-
-def transcripts_of(projects: Path, session: str) -> list[Path]:
-    return sorted(projects.glob(f"*/{session}.jsonl"))
-
-
-def session_record(name: str) -> Path | None:
-    """The file `name` beside the transcript of the Claude Code session that runs this; None outside one."""
-    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
-    transcript = next(iter(transcripts_of(PROJECTS, session)), None) if session else None
-    if transcript is None:
-        return None
-    (transcript.parent / session).mkdir(exist_ok=True)
-    return transcript.parent / session / name
-
-
-def job_kind(name: str) -> str:
-    return re.sub(r"-[0-9.]+$", "", name)
-
-
-def record_job_wait(start_at: float, end: float, jobs: list[Path]) -> None:
-    entries = []
-    for job in jobs:
-        until = end
-        with contextlib.suppress(FileNotFoundError):
-            until = min(end, (job / "exit").stat().st_mtime)
-        if until > start_at:
-            entries.append({"job": job_kind(job.name), "until": until})
-    record_wait({"kind": "jobs", "start": start_at, "end": end, "jobs": entries})
-
-
-def record_review_wait(start_at: float, end: float) -> None:
-    """submit's wait for the reviewer's report, which usage counts apart from the waits on jobs."""
-    record_wait({"kind": "review", "start": start_at, "end": end})
-
-
-def record_wait(entry: dict) -> None:
-    if (path := session_record(JOB_WAITS)) is not None:
-        append_line(path, entry)
-
-
-def record_review() -> None:
-    if (path := session_record(REVIEWS)) is not None:
-        append_line(path, {"opened": "round"})
-
-
 # submit
 
 
-def submit(directory: Path, message: str | None, nits: bool, choice: str | None, why_file: Path | None, seconds: float) -> int:
+def submit(directory: Path, message: str | None) -> int:
+    """Commits the tree with `message` when given, checks that HEAD merges with the default branch, starts the version's
+    gate job and prints the reviewer context and session id without waiting; with HEAD unchanged since the last
+    version, prints that version's gate status."""
     root = worktree_root(directory)
-    branch = git(root, "branch", "--show-current")
-    issue = issue_of(branch)
-    if issue is None:
-        raise Refused(f"Run submit in an issue's worktree, on its agent/<issue>-<name> branch; {branch or 'a detached HEAD'} is not one.")
-    base = issue_directory(branch)
+    base = worktree_issue_directory(root, "Submit")
     base.mkdir(parents=True, exist_ok=True)
-    path = base / SUBMIT_RECORD
-    state = recorded(path) or {"versions": [], "gates": 0}
-    last = state["versions"][-1] if state["versions"] else None
-    if nits and (last is None or not report_ready(last)):
-        raise Refused(f"--nits joins the nits of a {READY} report, and the last round has none: run submit -m without --nits.")
-    if nits and last["commit"] != git(root, "rev-parse", "HEAD"):
-        raise Refused("HEAD moved since the reviewed version: --nits joins only a commit made on it. Run submit to open a round.")
+    state = recorded(base / SUBMIT_RECORD) or {"versions": [], "reviewer": str(uuid.uuid4())}
     if message is not None:
-        if git(root, "status", "--porcelain"):
-            git(root, "add", "--all")
-            git(root, "commit", "--quiet", "-m", message)
-            print(f"Committed {git(root, 'rev-parse', '--short', 'HEAD')}: {message}")
-        elif nits:
-            raise Refused("Nothing to commit: --nits needs the nits' changes in the tree.")
-        elif last is not None and Path(last["report"]).is_file() and not report_ready(last) \
-                and git(root, "rev-parse", "HEAD") == last["commit"]:
-            git(root, "commit", "--quiet", "--allow-empty", "-m", message)
-            print("Nothing to commit: made an empty commit, so that the next round reads why you declined the findings.")
-        else:
-            print("Nothing to commit.")
-        if nits:
-            last["commit"] = git(root, "rev-parse", "HEAD")
-            last.setdefault("nits", []).append(last["commit"])
-            start_gate(root, base, state, last, lambda: record(path, state))
-            print(f"The nits joined version {len(state['versions'])}, whose gate starts again as {last['gate']}.")
-    deadline = time.monotonic() + seconds
-    head = git(root, "rev-parse", "HEAD")
-    if last is not None:
-        report = Path(last["report"])
-        started = time.time()
-        while not (report.is_file() and report.stat().st_size > 0):
-            if time.monotonic() >= deadline:
-                record_review_wait(started, time.time())
-                draft = base / f"brief-{len(state['versions'])}.draft"
-                print(f"Round {len(state['versions'])}'s report {report} is not written yet; run submit again. The round's brief, "
-                      f"to send to the reviewer if it has not had it, is {draft}.", file=sys.stderr)
-                return 124
-            time.sleep(POLL_SECONDS)
-        if time.time() - started > 1:
-            record_review_wait(started, time.time())
-        if not last.get("printed"):
-            print(report.read_text(errors="replace").rstrip())
-            last["printed"] = True
-            record(path, state)
-        if head == last["commit"]:
-            if not report_ready(last):
-                print(f"\nRound {len(state['versions'])} said NOT READY ({report}). Fix each finding at every site of its type, "
-                      "then run submit -m <message>, which opens the next round (with nothing to commit, when you decline "
-                      "every finding, it makes an empty commit; say why in the brief)." + gate_note(base, last))
-                return 1
-            return await_gate(root, base, state, last, deadline)
-    return open_version(root, base, path, state, choice, why_file, issue)
-
-
-def report_ready(version: dict) -> bool:
-    report = Path(version["report"])
-    return report.is_file() and report.read_text(errors="replace").partition("\n")[0].strip() == READY
-
-
-def gate_note(base: Path, version: dict) -> str:
-    """What the author must know of the version's gate after a NOT READY report: its failure, which the fix answers too."""
-    code = job_exit(base / "jobs" / version["gate"]) if version.get("gate") else None
-    if code in (None, 0):
-        return ""
-    return f"\nIts gate {version['gate']} failed too (exit {code}; {base / 'jobs' / version['gate'] / 'log'}): fix it in the same version."
-
-
-def await_gate(root: Path, base: Path, state: dict, version: dict, deadline: float) -> int:
-    """After a READY TO MERGE report on HEAD: waits for the version's gate and says what follows."""
-    job = base / "jobs" / version["gate"]
-    started = time.time()
-    while (code := job_exit(job)) is None:
-        if time.monotonic() >= deadline:
-            record_job_wait(started, time.time(), [job])
-            print(f"Round {len(state['versions'])} said {READY}; its gate {version['gate']} still runs. Run submit again.", file=sys.stderr)
-            return 124
-        time.sleep(POLL_SECONDS)
-    record_job_wait(started, time.time(), [job])
-    if code == 0:
-        print(f"Round {len(state['versions'])} said {READY} and its gate {version['gate']} passed: publish.")
-        return 0
-    print_tail(job / "log")
-    if code == MERGE_CONFLICTS:
-        print(f"Merging {upstream()} conflicts: merge it and commit the merge with submit -m, which opens the next round.")
-        return MERGE_CONFLICTS
-    print(f"The gate {version['gate']} failed (exit {code}): fix it and commit the fix with submit -m, which opens the next round.")
-    return 1
-
-
-def open_version(root: Path, base: Path, path: Path, state: dict, choice: str | None, why_file: Path | None, issue: int) -> int:
-    if changes := git(root, "status", "--porcelain"):
-        paths = "".join(f"\n  {line[3:]}" for line in changes.splitlines())
-        raise Refused(f"The worktree has uncommitted changes, which the review would not see:{paths}\nCommit them with submit -m.")
+        if not git(root, "status", "--porcelain"):
+            raise Refused("There is nothing to commit; run submit without -m to submit HEAD.")
+        git(root, "add", "--all")
+        git(root, "commit", "--quiet", "-m", message)
+        print(git(root, "show", "--stat", "--format=Committed %h: %s", "HEAD"))
+    committed_branch(root, "Submit")
     head = git(root, "rev-parse", "HEAD")
     commit_to_test(root, head, "submit")
-    # What can fail goes before the round opens: the design comment is read first.
-    design_url = design_comment_url(root, issue)
-    number, report = open_round(root, base, state, choice, why_file, issue)
-    previous = state["versions"][-1] if state["versions"] else None
-    version = {"commit": head, "reviewed": head, "report": str(report)}
-    state["versions"].append(version)
-    start_gate(root, base, state, version, lambda: record(path, state))
-    record_review()
-    text = brief(root, base, state, issue, previous, design_url)
-    (base / f"brief-{number}.draft").write_text(text + "\n")
-    print(text)
-    print(f"\nWrite this brief, its gaps filled, to {base / f'brief-{number}.md'} as a new file and send it to the reviewer; then run "
-          "submit again, which waits for the report.")
+    last = state["versions"][-1] if state["versions"] else None
+    if last is not None and last["commit"] == head and not job_died(base / "jobs" / last["gate"]):
+        return version_status(base, state)
+    for earlier in state["versions"]:
+        stop_job(base / "jobs" / earlier["gate"])
+    number = len(state["versions"]) + 1
+    gate_job = next(f"gate-{n}" for n in range(number, number + 1000) if not (base / "jobs" / f"gate-{n}").exists())
+    state["versions"].append({"commit": head, "gate": gate_job})
+    record(base / SUBMIT_RECORD, state)
+    start_job(root, gate_job, [sys.executable, "-I", str(Path(__file__).resolve()), "gate", head])
+    print(f"Version {number} submitted ({head[:12]}); its merge gate runs as {gate_job}. Reviewer session id: {state['reviewer']}.\n\n"
+          f"{handoff(root, base, state)}")
     return 0
 
 
-def open_round(root: Path, base: Path, state: dict, choice: str | None, why_file: Path | None, issue: int) -> tuple[int, Path]:
-    number = len(state["versions"]) + 1
-    if number <= FREE_ROUNDS or (state["versions"] and report_ready(state["versions"][-1])):
-        if choice is not None or why_file is not None:
-            raise Refused(f"Round {number} needs no choice; one is for round {FREE_ROUNDS + 1} on, after a report that did not say {READY}.")
+def job_died(job: Path) -> bool:
+    """Whether the job ended without writing its exit code, killed with its wrapper: submit starts it again."""
+    return exit_code(job) is None and not holds_lock(job)
+
+
+def version_status(base: Path, state: dict) -> int:
+    """Prints the last version's gate status without waiting; 1 when it failed."""
+    gate_job = state["versions"][-1]["gate"]
+    code = job_exit(base / "jobs" / gate_job)
+    print(f"Version {len(state['versions'])} (HEAD unchanged). Reviewer session id: {state['reviewer']}.")
+    if code is None:
+        print(f"  {gate_job} still runs: wait for it with `issue.py wait {gate_job}`.")
+    elif code == 0:
+        print(f"  {gate_job} passed. Publish once the reviewer says READY TO MERGE.")
     else:
-        why = why_file.read_text(encoding="utf-8").strip() if why_file is not None else ""
-        if choice is None or not why:
-            raise Refused(f"{number - 1} review rounds are open: round {number} is not another patch of the report's defects. Run it "
-                          "again with --choice and --why-file: redesign, when you redesign the mechanism so that it is right for every "
-                          "case of its kind, with every review's cases among its tests; or narrow, when what is done and tested stands "
-                          "alone, you narrow the issue to it and the cases left go to a new issue.")
-        url = post_comment(root, issue, f"Review round {number}: {choice}.\n\n{why}")["html_url"]
-        print(f"Wrote the choice on the issue: {url}")
-    return number, base / f"review-{number}.md"
+        print(f"  {gate_job} exited with {code} (log: {base / 'jobs' / gate_job / 'log'}): fix it and commit the fix with submit -m.")
+    return 1 if code not in (None, 0) else 0
 
 
-def start_gate(root: Path, base: Path, state: dict, version: dict, save) -> None:
-    """Stops the issue's gate jobs that still run, whose code is no longer the version's, records the version's gate
-    (save) under the first free name, and starts it."""
-    for earlier in state["versions"]:
-        if earlier.get("gate"):
-            stop_job(base / "jobs" / earlier["gate"])
-    number = state.get("gates", 0) + 1
-    while (base / "jobs" / f"gate-{number}").exists():
-        number += 1
-    state["gates"] = number
-    version["gate"] = f"gate-{number}"
-    save()
-    start_job(root, version["gate"], [sys.executable, "-I", str(Path(__file__).resolve()), "gate", version["commit"]])
+def unsettled_version(root: Path, branch: str) -> str | None:
+    """Why HEAD cannot be published yet: it holds commits of the branch that submit's last version does not (merges of
+    the default branch aside), or that version's gate runs or failed. None when it can, or when submit opened none."""
+    base = issue_directory(branch)
+    state = recorded(base / SUBMIT_RECORD)
+    if not state or not state["versions"]:
+        return None
+    version = state["versions"][-1]
+    if git(root, "rev-list", "--no-merges", f"{version['commit']}..HEAD", f"^{upstream()}"):
+        return "HEAD has commits since the last submit: run submit, and send the reviewer the new version, before you publish."
+    code = job_exit(base / "jobs" / version["gate"])
+    if code is None:
+        return f"{version['gate']} still runs: wait for it with `issue.py wait {version['gate']}` before you publish."
+    if code != 0:
+        return f"{version['gate']} exited with {code}: fix it and commit the fix with submit -m before you publish."
+    return None
 
 
-def brief(root: Path, base: Path, state: dict, issue: int, previous: dict | None, design_url: str | None) -> str:
+def handoff(root: Path, base: Path, state: dict) -> str:
+    """The reviewer context for the last version: worktree, issue directory and the files changed since the previous one."""
     number = len(state["versions"])
     version = state["versions"][-1]
-    lines = [f"Round {number} of the review of #{issue}.", f"Worktree: {root}", f"The issue's directory ($TMP): {base}",
-             f"Design comment: {design_url or 'none'}",
-             f"Report file: {version['report']}",
-             f"The merge gate runs beside the review as the job {version['gate']}: do not wait for it; submit gives the author its result."]
-    gaps = ["The reason for each new path or test helper", "The measured need of each special path or optimization"]
-    if previous is not None:
-        changed = sorted(set(git(root, "log", "--format=", "--name-only", "--no-merges", f"{previous['reviewed']}..{version['commit']}",
-                                 f"^{upstream()}").split()))
-        lines += [f"The last round's report: {previous['report']}",
-                  f"The files changed since the version you last read ({previous['reviewed'][:12]}):", *(f"- {name}" for name in changed)]
-        gaps.append("The findings declined, and why")
-        code = job_exit(base / "jobs" / previous["gate"]) if previous.get("gate") else None
-        if code not in (None, 0):
-            lines.append(f"The last version's gate failed: its log, {base / 'jobs' / previous['gate'] / 'log'}, joins the last round's findings.")
-    lines += ["", "The author's part (write each, or none):", *(f"- {gap}: <fill in>" for gap in gaps)]
+    lines = [f"Version {number} of #{issue_of(git(root, 'branch', '--show-current'))}.", f"Worktree: {root}",
+             f"Issue directory ($TMP): {base}",
+             f"Merge gate job (the author waits for it, not the reviewer): {version['gate']}"]
+    if number > 1:
+        previous = state["versions"][-2]
+        changed = git(root, "diff", "--name-only", previous["commit"], version["commit"]).splitlines()
+        lines += [f"Files changed since version {number - 1} ({previous['commit'][:12]}):", *(f"- {name}" for name in changed)]
     return "\n".join(lines)
 
 
@@ -1678,22 +1368,9 @@ def design(directory: Path, issue: int, body_file: Path) -> int:
     body = marked_body(body_file.read_text(encoding="utf-8"), DESIGN_MARKER)
     if not body.partition("\n")[2].strip():
         raise Refused(f"{body_file} is blank; write the design of #{issue} in it.")
-    parent = parent_issue(directory, json.loads(gh(directory, "api", f"repos/{{owner}}/{{repo}}/issues/{issue}")))
-    try:
-        machine = list(machine_work(main_checkout(directory)).values())
-    except subprocess.CalledProcessError:
-        machine = []
-    report = sibling_report(directory, parent, claimed_siblings(directory, issue, parent), machine)
     action, url = write_marked_comment(directory, issue, DESIGN_MARKER, body)
     print(f"{action} the design comment of #{issue}: {url}")
-    if report:
-        print(report)
     return 0
-
-
-def design_comment_url(directory: Path, issue: int) -> str | None:
-    return next((comment["html_url"] for comment in listed(directory, f"repos/{{owner}}/{{repo}}/issues/{issue}/comments")
-                 if is_marked(comment["body"], DESIGN_MARKER)), None)
 
 
 def block(directory: Path, issue: int, blocker: int, note_file: Path | None) -> int:
@@ -1864,103 +1541,52 @@ def available_memory() -> float:
     return int(available.group(1)) / 1024 ** 2
 
 
-# usage
+# carry
 
 
-def usage(projects: Path, session: str, as_json: bool = False) -> int:
-    transcripts = transcripts_of(projects, session)
-    if not transcripts:
-        raise Refused(f"no transcript of session {session} under {projects}")
-    beside = transcripts[0].parent / session
-    messages: dict[str, dict] = {}
-    times: list[datetime] = []
-    for file in transcripts[:1] + sorted((beside / "subagents").rglob("*.jsonl")):
-        for text in file.read_text(encoding="utf-8", errors="replace").splitlines():
-            try:
-                entry = json.loads(text)
-            except ValueError:
-                continue
-            if not isinstance(entry, dict):
-                continue
-            if isinstance(entry.get("timestamp"), str):
-                with contextlib.suppress(ValueError):
-                    times.append(datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00")))
-            message = entry.get("message")
-            if entry.get("type") == "assistant" and isinstance(message, dict) and message.get("usage") and message.get("model") != "<synthetic>":
-                messages[message.get("id") or f"{file}:{len(messages)}"] = message
-    totals: dict[str, dict[str, int]] = {}
-    for message in messages.values():
-        used = message["usage"]
-        split = used.get("cache_creation") or {}
-        write5 = split.get("ephemeral_5m_input_tokens", 0) if split else used.get("cache_creation_input_tokens", 0)
-        total = totals.setdefault(message["model"], dict.fromkeys(("input", "write5", "write1", "cache_read", "output"), 0))
-        for key, count in (("input", used.get("input_tokens")), ("write5", write5), ("write1", split.get("ephemeral_1h_input_tokens")),
-                           ("cache_read", used.get("cache_read_input_tokens")), ("output", used.get("output_tokens"))):
-            total[key] += count or 0
-    cost, unpriced, parts = 0.0, [], []
-    for model, total in sorted(totals.items()):
-        parts.append(f"{model} in {tokens(total['input'])}, cache write {tokens(total['write5'] + total['write1'])}, "
-                     f"cache read {tokens(total['cache_read'])}, out {tokens(total['output'])}")
-        price = PRICES.get(model)
-        if price is None:
-            unpriced.append(model)
-            continue
-        cost += (total["input"] * price["input"] + total["write5"] * price["input"] * 1.25 + total["write1"] * price["input"] * 2
-                 + total["cache_read"] * price["cache_read"] + total["output"] * price["output"]) / 1_000_000
-    reviews = 0
-    with contextlib.suppress(FileNotFoundError):
-        reviews = sum(1 for line in (beside / REVIEWS).read_text(encoding="utf-8").splitlines() if line.strip())
-    scouts = 0
-    for meta in (beside / "subagents").rglob("*.meta.json"):
-        with contextlib.suppress(ValueError, OSError):
-            scouts += str(json.loads(meta.read_text(encoding="utf-8")).get("agentType", "")).endswith("-scout")
-    first, last = (min(times).timestamp(), max(times).timestamp()) if times else (0, 0)
-    hours = (last - first) / 3600
-    waits = recorded_waits(beside / JOB_WAITS, last)
-    waiting = covered([(entry["start"], entry["end"]) for entry in waits if entry["kind"] == "jobs"]) / 3600
-    review = covered([(entry["start"], entry["end"]) for entry in waits if entry["kind"] == "review"]) / 3600
-    by_job: dict[str, list[tuple[float, float]]] = {}
-    for entry in waits:
-        for job in entry["jobs"]:
-            by_job.setdefault(job["job"], []).append((entry["start"], job["until"]))
-    jobs = {kind: round(covered(intervals) / 60, 1) for kind, intervals in by_job.items()}
-    split_text = ", ".join(f"{kind} {minutes:.0f} min" for kind, minutes in sorted(jobs.items(), key=lambda pair: -pair[1]))
-    cost_text = f"${cost:.2f}" + (f" (cost not counted: {', '.join(unpriced)})" if unpriced else "")
-    line = "; ".join([f"{hours:.1f} h ({waiting:.1f} h waiting on jobs{': ' + split_text if split_text else ''}; "
-                      f"review {review * 60:.0f} min)", *parts, cost_text,
-                      f"reviews {reviews}, scouts {scouts}"])
-    figures = {"line": line, "cost": round(cost, 2), "reviews": reviews, "scouts": scouts, "hours": round(hours, 4),
-               "waiting": round(waiting, 4), "review": round(review, 4), "jobs": jobs, "ended": int(last)}
-    print(json.dumps(figures) if as_json else line)
+def carry(root: Path) -> int:
+    """Prints the merges of earlier batch runs that no design review read and no open take holds, and records the take."""
+    ledger = root / ".git" / f"{config()['slug']}-{CARRY_LEDGER}"
+    with open(ledger, "a+", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        now = time.time()
+        takes = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines() if line.strip()]
+        since = takes[0]["at"] if takes else now
+        unread: dict[int, dict] = {}
+        settled: set[str] = set()
+        for result in batch_results(batch_results_directory(root), since):
+            for entry in result.get("results", []):
+                if entry.get("status") == "merged":
+                    unread[entry["issue"]] = {"issue": entry["issue"], "pr": entry["pr"], "fable": bool(entry.get("fable"))}
+            for review in result.get("designs", []):
+                if review.get("verdict") != "failed":
+                    for number in review.get("issues", []):
+                        unread.pop(number, None)
+            settled.add((result.get("carry") or {}).get("token"))
+        for take in takes:
+            if take["token"] not in settled and now - take["at"] < TAKE_HOURS * 3600:
+                for number in take["issues"]:
+                    unread.pop(number, None)
+        token = uuid.uuid4().hex
+        lock.write(json.dumps({"token": token, "at": now, "issues": list(unread)}) + "\n")
+    print(json.dumps({"token": token, "merges": list(unread.values())}))
     return 0
 
 
-def recorded_waits(path: Path, last: float) -> list[dict]:
-    waits = []
-    with contextlib.suppress(FileNotFoundError):
-        for text in path.read_text(encoding="utf-8").splitlines():
-            with contextlib.suppress(ValueError, KeyError, TypeError):
-                entry = json.loads(text)
-                jobs = [{"job": str(job["job"]), "until": min(float(job["until"]), last)} for job in entry.get("jobs", [])]
-                # An entry with no kind was written by an issue.py older than the kinds: it counts as a wait on jobs, as it did then.
-                waits.append({"kind": str(entry.get("kind", "jobs")), "start": float(entry["start"]),
-                              "end": min(float(entry["end"]), last), "jobs": jobs})
-    return waits
+def batch_results_directory(root: Path) -> Path:
+    return root / ".git" / f"{config()['slug']}-{BATCH_RESULTS}"
 
 
-def covered(intervals: list[tuple[float, float]]) -> float:
-    """The seconds the intervals cover, those that overlap counted once."""
-    total, reach = 0.0, 0.0
-    for begin, end in sorted(intervals):
-        begin = max(begin, reach)
-        if end > begin:
-            total += end - begin
-            reach = end
-    return total
-
-
-def tokens(count: int) -> str:
-    return f"{count / 1_000_000:.1f}M" if count >= 1_000_000 else f"{count / 1000:.0f}k" if count >= 10_000 else str(count)
+def batch_results(records: Path, since: float) -> list[dict]:
+    """The results of the batch runs recorded in `records` that ended at or after since, in the order of their ends."""
+    ended = []
+    for path in records.glob("*.json"):
+        with contextlib.suppress(ValueError, OSError, KeyError):
+            entry = json.loads(path.read_text(encoding="utf-8"))
+            end = datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00")).timestamp()
+            if isinstance(entry.get("result"), dict) and end >= since:
+                ended.append((end, entry["result"]))
+    return [result for _, result in sorted(ended, key=lambda item: item[0])]
 
 
 # hooks

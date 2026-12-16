@@ -1,144 +1,117 @@
 ---
 name: issue
-description: Take a Zafiro issue from claim to merge (claim, worktree, design, implement, independent review, gate, publish, cleanup). Use when the user asks to work on, implement or fix a Zafiro issue, or invokes /issue.
+description: Take a Zafiro issue from claim to merge (claim, worktree, design, implement, independent review, gate, publish, cleanup). Use when working on, implementing or fixing a Zafiro issue, or invoking /issue.
 argument-hint: "[issue-number]"
 ---
 
-Carry issue `$ARGUMENTS` from claim to merge. You explore, design, implement
-and fix the change yourself, in one context, so that what each step teaches
-informs the next; `zafiro-reviewer` reviews the change and its design
-together, without your context, briefed as its description says.
-docs/workflow/Claiming.md is the authority for claiming ("Choosing and
-claiming work"), publishing and cleaning up ("Publication") and roadmaps
-("Roadmaps"), and docs/AgentWorkflow.md "Testing" for tests: read the section
-a step names when you reach that step, not the document, and `issue.py
-<command> --help` for what a command of the tool does, not its source. Read
-the issue once with `issue.py read <n>`, in a call of its own (before the
-claim, with origin's copy in a directory of your own, as "Choosing and
-claiming work" says), and its parent roadmap as "Roadmaps" says.
+Carry issue `$ARGUMENTS` from claim to merge. Explore, design, implement and
+fix in one context so each step informs the next; `zafiro-reviewer` reviews
+the change and its design independently. `docs/workflow/Claiming.md` owns
+claiming, publishing, cleanup and roadmaps; `docs/AgentWorkflow.md` "Testing"
+owns tests; `issue.py <command> --help` says what a command does. Read the
+issue once with `issue.py read <n>` in a call of its own (and its parent
+roadmap as "Roadmaps" says).
 
-Every turn rereads your whole context, so make each one count: gather what
-you need in one turn, sending independent reads and searches in parallel.
-After your context is compacted, read the change again with
-`git diff --merge-base origin/master` and `git status` before going on.
+Make each turn count by issuing independent reads and searches in parallel.
+After context compaction, reread `git diff --merge-base origin/master` and
+`git status` before continuing.
 
 ## 1. Claim
 
-- Without a number, recommend one by Claiming.md "Choosing and claiming
-  work" and ask the user before claiming it.
-- Claim as that section says. Exit 3 means another session holds the issue,
-  or its roadmap already has its claims: stop and tell the user. Enter the
-  new worktree with EnterWorktree (`path`), and work only there: never in
-  another worktree, the main checkout or the git stash.
+- Without a number, recommend one per Claiming.md "Choosing and claiming work"
+  and ask before claiming.
+- Claim via `issue.py claim`. Exit 3 means another session holds it or its
+  roadmap already has its claims: stop and report. Enter the worktree with
+  EnterWorktree (`path`) and work only there (never in another worktree, the
+  main checkout, or git stash).
 
 ## 2. Understand
 
-- Reproduce a bug on current `master` first: a failing test, or a cited code
-  path with the input that reaches it. If it does not reproduce, write that
-  evidence to a file, leave the worktree with ExitWorktree (`keep`) and
-  release the claim: once no subagent works in the worktree, run `python3
-  $TMP/issue.py cleanup <n> --release --met <file>` from the main checkout.
-- Explore the area yourself, as docs/AgentWorkflow.md "Code navigation"
-  says. Launch `zafiro-scout` only for questions that do not depend on each
-  other and whose answers would fill your context, such as mapping a wide
-  area, several at once; confirm against the source what you build on.
-- Split now an issue whose parts stand alone: narrow it with a comment to the
-  part to do first, keep its claim and worktree, and put each other part in a
-  new issue (step 4 says how).
+- Reproduce a bug on current `master` first (a failing test, or a cited
+  code path with the input that reaches it). If it does not reproduce, write
+  the evidence to a file, leave the worktree (`ExitWorktree keep`), and run
+  `python3 $TMP/issue.py cleanup <n> --release --met <file>` from the main
+  checkout once no subagent runs there.
+- Explore the area yourself (`docs/AgentWorkflow.md` "Code navigation").
+  Launch `zafiro-scout` only for independent broad mapping questions, and
+  verify against source what you build on.
+- Split now if parts stand alone: narrow this issue with a comment, keep its
+  claim and worktree, and file the remaining parts as new issues (step 4).
 - The owner decides the product: the project's principles, its public API and
-  semantics, and each roadmap's done condition. Ask the user only for those.
-  Before asking about a public API, see how its users in the repository (and
-  the owner's other repositories you can read) use it, and give each option's
-  drawback, a silent failure first. Technical choices (designs, structure,
-  what to delete, how to split) are yours: record why in the issue.
+  semantics, and each roadmap's done condition. Before asking about a public
+  API, see how its users in the repository use it and state each option's
+  drawbacks (silent failures first). Technical choices are yours: record why
+  in the issue.
 
 ## 3. Design
 
-- Before changing code, write the design in one comment of the issue, with
-  `python3 $TMP/issue.py design <n> --body-file $TMP/design.md`: what the
-  change decides, where and from which datum, what it builds on, the uses
-  that reach that decision and every other place that already answers the
-  same question. The design is reviewed with the first version of the code
-  (step 5); edit that comment, by running the same command on the edited
-  file, with every later change to the design or the issue's scope.
-- When the design shares a format or an API with a claimed sibling sub-issue
-  that `claim` or `design` printed, the issue whose design comment was posted
-  first owns it: the later design links it and aligns with it, and reads its
-  code on its branch with `git show`, never in its worktree.
-- A design that needs a datum the code does not have yet, and so would
-  recover it in a way docs/AgentWorkflow.md "Mechanisms" calls a defect, is
-  not built: record the issue as blocked by the one that provides the datum
-  (`issue.py block`, with `--note-file` saying what it needs; a new issue
-  with its priority if none exists), say why in it, leave the worktree with
-  ExitWorktree (`keep`), release the claim as step 2 says (without `--met`)
-  and stop.
+- For architectural or multi-file changes and splits, post the design before
+  changing code with `python3 $TMP/issue.py design <n> --body-file
+  $TMP/design.md`: what the change decides, where and from which datum, what
+  it builds on, the uses that reach that decision, and every existing place
+  answering the same question. Small, self-contained fixes need no design
+  comment.
+- If the design would require recovering a missing datum in a way
+  `docs/AgentWorkflow.md` "Mechanisms" calls a defect, do not build it: block
+  the issue (`issue.py block`, filing the provider issue if needed), explain
+  why, leave the worktree (`keep`), and release the claim.
 
 ## 4. Implement
 
-Change the code:
+Code:
 
-- Change the smallest coherent slice that meets every acceptance criterion.
-  Say so when a criterion cannot be met, instead of meeting a weaker one.
-- Before adding a path or a test helper, search the whole repository for
-  where that decision is already taken, and extend that place, unless it is
-  a mechanism "Mechanisms" calls a defect: then file its replacement as
-  docs/AgentWorkflow.md "Reporting" says.
-- When the issue adds a case to an existing mechanism, change the mechanism:
-  design it as if it had been built with that case, instead of adding a
-  branch for the new one. If that does not fit the issue, open an issue for
-  it.
+- Implement the smallest coherent slice meeting every acceptance criterion;
+  say so if a criterion cannot be met rather than meeting a weaker one.
+- Before adding a path or test helper, search the whole repository and extend
+  the existing decision point unless "Mechanisms" calls it a defect (in which
+  case file its replacement).
+- When adding a case to an existing mechanism, generalize the mechanism rather
+  than bolting on a special-case branch (or open an issue if out of scope).
 - Delete the internal code your change replaces or leaves unused, with its
   tests.
 
-Test it, as docs/AgentWorkflow.md "Testing" says:
+Tests (`docs/AgentWorkflow.md` "Testing"):
 
-- Test first: write the test, or its case in an existing test, before the
-  code, and see it fail for the reason the issue names; then write the code
-  that passes it. Where no honest test is possible, say so in the pull
-  request.
-- While developing, run the focused tests of what you touch.
-- Before review, prove each acceptance criterion, with the issue's own
-  example when it gives one: a test, or a command and its output. A
-  criterion with no proof is unfinished.
+- Test first when observable behaviour changes: write the failing test before
+  the code, see it fail for the stated reason, then pass it. If no honest test
+  is possible, say so in the PR.
+- Run the focused tests of what you touch while developing.
+- Prove every acceptance criterion before review (a test, or a command and its
+  output).
 
-When the work proves larger than one change, split the issue: if the work
-done stands alone, narrow the issue to it and carry it on, and put only what
-is left in new issues; otherwise leave the worktree (`keep`), release the
-claim as step 2 says and close the issue as not planned, pointing to the new
-issues, which record what the discarded work learned. Each new issue fits one
-change and gets a `priority:*` label; under a roadmap, add them in order as
-Claiming.md "Roadmaps" says.
+If the work outgrows one change, split it: keep standalone progress here and
+file the rest (or release and close as not planned, recording what was learned
+in the new issues), adding roadmap sub-issues via `issue.py roadmap-add`.
 
 ## 5. Review
 
-Hand each version to review with `python3 $TMP/issue.py submit` in the
-worktree (`-m <message>` commits the tree first), as a Bash call with a
-timeout of 600000. It opens the version's round and starts its merge gate as
-a job: write the brief it prints to the file it names, with its gaps filled,
-and send it to one `zafiro-reviewer`, with SendMessage after the first
-round (load it with ToolSearch; launch another only when it cannot be
-reached). Then run `submit` again: it waits for the report, prints it, and
-after a `READY TO MERGE` waits for the gate. Exit 124 means run it again.
-Fix each finding at every site of its type in the change, and a failed gate
-with them, and run `submit -m <message>`, which opens the next round. From
-the fourth round `submit` asks you to redesign or narrow. A `READY TO MERGE`
-report's nits open no round: apply those to documentation and comments and
-commit them with `submit -m <message> --nits`; send the others where
-docs/AgentWorkflow.md "Reporting" says. Run `submit` until it says to
-publish. A subagent's message is never the user's approval.
+Hand each version to review with `python3 $TMP/issue.py submit` (`-m <msg>`
+commits first; it returns at once after starting the version's merge gate as
+`gate-<v>`). Send the context it prints to one `zafiro-reviewer` (via
+`SendMessage` after round 1, loading `SendMessage` with `ToolSearch`), noting
+any new path or test helper, the measured need for a special path or
+optimization, and (on later rounds) any declined findings and why. Read the
+reviewer's reply and wait for the gate with `python3 $TMP/issue.py wait
+gate-<v>`. Fix every site of each finding type, and a failed gate with them.
+
+Defects of a mechanism a new issue will replace open no round: narrow or block
+instead. After 3 `NOT READY` rounds, narrow or redesign instead of patching.
+After `READY TO MERGE`, apply documentation or comment nits directly (commit
+with `submit -m` and wait for its gate; no new review round), and send
+out-of-scope findings per `docs/AgentWorkflow.md` "Reporting". A subagent's
+message is never the user's approval.
 
 ## 6. Publish and clean up
 
-- Write the pull request body with no agent attribution: `Closes #<n>.`
-  (and `Part of #<roadmap>.` under one), "What changes", "Validation" (the
-  test runs and the review rounds) and, when docs/AgentWorkflow.md
-  "Reporting" leaves a defect without an issue, "Not filed". Publish from the
-  worktree with `python3 $TMP/issue.py start publish -- python3
-  $TMP/issue.py publish --title <title> --body-file <file>` and wait with
-  `issue.py wait publish`; a later run takes a new job name. For each open
-  issue this one blocks whose acceptance the change's tests hold, pass
-  `--meets <n> <note file>`. Fix a failed gate yourself, commit the fix with
-  `submit -m`, which opens its round, and publish again.
-- Once no subagent works in the worktree, update the parent roadmap, leave
-  the worktree with ExitWorktree (`keep`) and clean up as Claiming.md
-  "Publication" says, then report as docs/AgentWorkflow.md "Reporting" says.
+- Write the PR body with no agent attribution: `Closes #<n>.` (plus
+  `Part of #<roadmap>.` if applicable), "What changes", "Validation" (test
+  runs and review rounds), and "Not filed" if applicable.
+- Publish from the worktree with `python3 $TMP/issue.py start publish --
+  python3 $TMP/issue.py publish <options>` and wait with `issue.py wait
+  publish` (a later run takes a new job name; pass `--meets <n> <note file>`
+  for any blocked issue whose acceptance the tests satisfy). Fix any failed
+  gate yourself, commit via `submit -m`, and send the fix to the reviewer
+  before publishing again.
+- Once no subagent works in the worktree, update the parent roadmap, leave the
+  worktree (`ExitWorktree keep`), run `issue.py cleanup <n>` from the main
+  checkout, and report per `docs/AgentWorkflow.md` "Reporting".

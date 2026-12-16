@@ -6,12 +6,13 @@ labels.
 ## Choosing and claiming work
 
 Several sessions share this machine and repository. `tools/agent/issue.py`,
-configured by `tools/agent/flow.json`, claims, reviews, gates, publishes and
-cleans up an issue's work. The main checkout can be behind, so run origin's
-copy. `claim` makes the issue's directory `/tmp/zafiro-<issue>-<name>` afresh
-with origin's `issue.py` and `flow.json` and prints it: that directory is
-`$TMP` from then on. Before a claim, copy both files into a directory of your
-own (in Claude Code, a `mktemp -d -p` directory in the scratchpad):
+configured by `tools/agent/flow.json`, claims, publishes and cleans up an
+issue's work (`issue.py <command> --help` says what a command does). The main
+checkout can be behind, so run origin's copy. `claim` makes the issue's
+directory `/tmp/zafiro-<issue>-<name>` (`$TMP`) afresh with origin's
+`issue.py` and `flow.json` and prints it. Before a claim, copy both files into
+a directory of your own (in Claude Code, a `mktemp -d -p` directory in the
+scratchpad):
 
 ```bash
 git fetch -q origin
@@ -20,81 +21,75 @@ git show origin/master:tools/agent/flow.json > <dir>/flow.json
 python3 <dir>/issue.py claim <issue> <name>
 ```
 
-When GitHub cannot be reached, `claim` fails; claim by hand then:
+When GitHub cannot be reached, claim by hand:
 
-1. Skip an issue labelled `agent:claimed`, or with a worktree or branch of
-   its number (`git fetch --prune`, `git worktree list`, `git branch -a`):
-   another session holds it.
-2. A claim is the `agent:claimed` label and a comment naming the branch and
-   worktree. Work that is abandoned is released with `issue.py cleanup
-   <issue> --release`, run by the session that holds it: it removes what is
-   merged, keeps what holds work, removes the label and says so in a comment,
-   so that a later `claim` takes that work up. With `--met <file>`, for an
-   issue `master` already meets, it first closes the issue with that file,
-   the evidence, as its comment.
+1. Skip any issue labelled `agent:claimed`, or with a worktree or branch of
+   its number (`git fetch --prune`, `git worktree list`, `git branch -a`).
+2. Label the issue `agent:claimed` and comment with the branch and worktree.
+   Abandoned work loses its label, worktree, branches and `$TMP` via
+   `issue.py cleanup <issue> --release` (add `--met <file>` when
+   `master` already meets the issue).
 3. Work in `.claude/worktrees/<issue>-<name>` on `agent/<issue>-<name>`, from
-   a freshly fetched `origin/master`. Never edit or remove another session's
-   worktree or branch, and never move a worktree.
+   a freshly fetched `origin/master`. Never edit, move or remove another
+   session's worktree or branch.
 
 Priority decides: `priority:high`, then `medium`, then `low`; within one
 priority, bugs before features. Within a `roadmap`, follow its order, which
 wins over bugs before features. An issue labelled `later` is parked by the
-owner: do not start it unless the user asks. Every new issue gets a
-`priority:*` label, or `later` when the owner parks it. When an issue has to
-wait for another, record it as a GitHub dependency with `python3 $TMP/issue.py
-block <n> --by <blocker>`; when it needs something of the blocker, add
-`--note-file <file>` saying what, which leaves that note on the blocker.
+owner: do not start it unless asked. Every new issue gets a `priority:*`
+label, or `later` when parked. Record dependencies with `python3
+$TMP/issue.py block <n> --by <blocker>` (adding `--note-file <file>` when the
+issue needs something specific from the blocker).
 
 ## Publication
 
-`issue.py submit` hands each version to review and starts its merge gate
-(`flow.json`'s `gate`, in a detached checkout of its own) as a job;
-`issue.py publish --title <title> --body-file <file>`, run in the worktree on
-committed work that the last review called `READY TO MERGE`, merges
-`origin/master` if it moved, runs the gate on the final code (none when a
-gate already passed on the same code and `master`), pushes, adds the
-production lines to the PR body, squash-merges and closes the issue. It keeps
-trying a merge GitHub has not done yet for about 15 minutes; when it gives
-up, run it again later, never merge by hand. Publishes and gates run one at a
-time on the machine. `issue.py cleanup <issue>`, run from outside the
-worktree, removes the worktree, the branches and the issue's directory, and
-fast-forwards the main checkout. Run neither while a subagent still works in
-that worktree.
+Run `issue.py publish --title <title> --body-file <file>` inside the worktree
+on committed work (pass `--meets <n> <note file>` for any open blocked issue
+whose acceptance the change's tests satisfy). It merges `origin/master`,
+runs the merge gate (`flow.json`'s `gate`, one at a time on the machine; none
+when a gate already passed on the same code), pushes, adds the net production
+lines to the PR body, squash-merges, and closes the issue. Never merge by hand.
+
+Once no subagent works in the worktree, run `issue.py cleanup <issue>` from
+outside the worktree to remove the worktree, branches and `$TMP`, and
+fast-forward the main checkout.
 
 - An issue with tests (documentation alone has none), a passing gate and a
   clean independent review is merged without asking again. The review is
   defect-first, by a `zafiro-reviewer` without the author's context.
 - Never run `git config` in a worktree: it writes the configuration every
-  checkout shares. A value for one command goes in `git -c`.
-- Update the parent roadmap when a sub-issue merges, as "Roadmaps" says,
-  before `cleanup`, which removes the issue's directory and its `issue.py`.
+  checkout shares. Pass one-off settings with `git -c`.
+- Update the parent roadmap before `cleanup`, which removes `$TMP` and its
+  `issue.py`.
 
-## Claude Code and batch
+## Batch
 
-In Claude Code, `/issue <n>` runs this cycle: one session explores, designs,
-implements and fixes the change, and the `zafiro-reviewer` subagent reviews
-it without that session's context. The `batch` workflow
-(`.claude/workflows/batch.js`) runs `/issue` over the backlog
-(`{ max: <merges> }`), a roadmap (`{ roadmap: <n> }`) or the issues the owner
-names (`{ issues: [<n>, ...] }`), in up to two lanes (`lanes: 1 | 2`), each
-issue in a fresh headless session (`claude -p`, without auto-memory) on Opus,
-or on Fable when the issue is labelled `model:fable`. A `zafiro-scout` picks
-each issue among the candidates `issue.py pick` prints. In a roadmap run, a
-lane that finds no free sub-issue carries a backlog issue meanwhile, unless
-the run has `backlog: false`. A lane waits on its session with `issue.py
-watch`, which ends a session whose transcripts have not changed for 20
-minutes; a session that ends without its result is resumed once. After each
-session `issue.py usage` gives its hours, tokens, cost and review rounds.
-Every 8 sessions and at the end, a retrospective reads the sessions'
-transcripts and files at most one `layer:workflow` issue for a change to the
-agents' environment that recurs; every 8 merges, and at once after an alarm
-on the run's trajectory (a chain of issues opened by issues, more than 0.7
-new issues per merge, a roadmap that does not shrink), a design review on the
+`python3 tools/agent/batch.py` runs `/issue` over the backlog (`--max <n>`,
+6 by default), a roadmap (`--roadmap <n>`) or named issues (`--issues
+<n>...`), in up to two lanes (`--lanes 1|2`), each issue in a fresh headless
+session (`claude -p`, without auto-memory) on Opus, or on Fable when it is
+labelled `model:fable`. A `zafiro-scout` picks each issue among those
+`issue.py pick` prints. In a roadmap run, a lane that finds no free
+sub-issue carries a backlog issue meanwhile, unless the run has
+`--no-backlog`. Backlog runs skip non-bug `layer:workflow` issues, which run
+through `--roadmap` or `--issues`.
+
+Start it from the main checkout on `master`, in a terminal: it blocks for
+the whole run, logs to stderr and prints the result as JSON, with
+`resumable`, the sessions to resume by hand. It supervises each session (2
+hours at most, ended when its transcripts stay unchanged for 20 minutes the
+machine is awake, resumed once when it ends without its result) and checks
+GitHub for a merge the session did not report. Every 8 merges (counting
+those earlier runs left unread, which `issue.py carry` hands over), at the
+end of the run when 4 or more are unread, and at once after an alarm on the
+run's trajectory (a chain of issues opened by issues, more than 0.7 new
+issues per merge, a roadmap that does not shrink), a design review on the
 other model reads the merged pull requests and may file root-cause issues,
-block symptom issues on them, or stop the run for an owner's decision.
-`batch` needs the allow rule `Bash(claude -p:*)` in the main checkout's
-`.claude/settings.local.json`, which stays out of the versioned settings, so
-sessions in worktrees cannot start sessions unasked.
+block symptom issues on them, or stop the run for an owner's decision; an
+alarm holds the lanes until its review returns. It needs the allow rule
+`Bash(claude -p:*)` in the main checkout's `.claude/settings.local.json`,
+which stays out of the versioned settings, so sessions in worktrees cannot
+start sessions unasked.
 
 ## Roadmaps
 
@@ -102,19 +97,17 @@ A roadmap is an issue labelled `roadmap` whose body holds its goal and its
 done condition: each line of the done condition is a command with its bound
 (a test filter with a minimum count of passing tests, a benchmark with a
 threshold, a search that finds nothing); "every sub-issue is closed" is not a
-line of it. The owner decides the done condition. `batch` carries one with
-`{ roadmap: <n> }`.
+line of it. The owner decides the done condition.
 
-- Its sub-issues are its GitHub sub-issues, and their native order, the one
-  GitHub shows, is the roadmap's order. An issue belongs to one roadmap;
-  what it waits for in another is a `blocked_by` link. Read the roadmap's
-  body, its sub-issues, and its state comment with the comments updated
-  since, which `python3 $TMP/issue.py roadmap-state <roadmap>` prints.
+- Its sub-issues are its GitHub sub-issues, and their native order is the
+  roadmap's order. An issue belongs to one roadmap; what it waits for in
+  another is a `blocked_by` link. Read the roadmap's body, its sub-issues,
+  and its state comment with the comments updated since, which `python3
+  $TMP/issue.py roadmap-state <roadmap>` prints.
 - The next sub-issue is the first open one, by priority and then the
-  roadmap's order, that has no open blocker. A sub-issue another session
-  holds is its lane: skip it and what it blocks. At most `roadmap_claims`
-  (`flow.json`) sub-issues of a roadmap are claimed at once: `claim` refuses
-  more (exit 3).
+  roadmap's order, that has no open blocker. Skip a sub-issue another
+  session holds and what it blocks. At most `roadmap_claims` (`flow.json`)
+  sub-issues of a roadmap are claimed at once: `claim` refuses more (exit 3).
 - An issue joins the roadmap when the done condition does not hold without
   it (a part of a split sub-issue, or a follow-up that "Reporting" files),
   when it is a regression the roadmap's work introduced, or when the owner
@@ -122,19 +115,18 @@ line of it. The owner decides the done condition. `batch` carries one with
   with `python3 $TMP/issue.py roadmap-add <roadmap> <issue> --after <m>`,
   never by hand; a part of a split goes right after the sub-issue it came
   from, with that sub-issue's priority. Other follow-ups stay outside.
-- After each merge or split of a sub-issue, update the roadmap's state
-  comment: print it with `roadmap-state <roadmap>`, write its body whole to a
-  new file, folding in the decisions of the newer comments, and write it
-  with `roadmap-state <roadmap> --body-file <file>`, which refuses a body
-  over 3000 bytes. It holds only what neither the code nor GitHub holds: the
-  owner's decisions not yet in the roadmap's body, measured pitfalls, what a
-  later sub-issue now owns, and whether the closing check ran.
-- When every sub-issue is closed, and unless the state comment says it ran,
-  the closing check briefs a `zafiro-scout` with the merged pull requests
+- After each merge or split of a sub-issue, update the state comment with
+  `roadmap-state <roadmap> --body-file <file>` (writing the full updated body
+  to a new file first; over 3000 bytes is refused). Keep only what neither
+  the code nor GitHub holds: owner decisions not yet in the body, measured
+  pitfalls, what a later sub-issue now owns, and whether the closing check
+  ran.
+- When every sub-issue is closed and the state comment does not say the
+  closing check ran, brief a `zafiro-scout` with the merged pull requests
   to list internal paths they added that duplicate another, that nothing
-  uses any more, or that "Mechanisms" calls a defect. If it finds any, it
-  adds a sub-issue for each; otherwise it runs the done condition's commands
-  and closes the roadmap if they hold.
+  uses any more, or that "Mechanisms" calls a defect. Add a sub-issue for
+  each; otherwise run the done condition's commands and close the roadmap if
+  they hold.
 
 ## Labels
 
@@ -142,10 +134,9 @@ line of it. The owner decides the done condition. `batch` carries one with
 `model:fable`, `layer:workflow` and `priority:high|medium|low`; `python3
 tools/agent/issue.py labels` creates the missing ones.
 
-`model:fable` makes `batch` run the issue's `/issue` session, its reviewer
-included, on Fable instead of Opus. The owner or the coordinating session
-applies it, and so does an agent that files an issue whose work is a
-mechanism's redesign, or a public API or semantics decision.
-`layer:workflow` marks work on the agents' environment, which `batch`'s
-retrospectives file and judge: a backlog pick leaves it out unless it is a
-bug, and a run takes ripe flow issues within a budget of one per ten merges.
+`model:fable` makes `batch.py` run the issue's `/issue` session and its
+reviewer on Fable instead of Opus. The owner, a coordinating session, or an
+agent filing or splitting an issue applies it when the issue's own work is a
+mechanism's redesign, a public API or semantics decision, or the next issue
+of a chain a `batch.py` alarm names. `layer:workflow` marks work on the
+agents' environment.

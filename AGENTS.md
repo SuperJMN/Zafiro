@@ -28,20 +28,11 @@ executable tests describe implemented behaviour.
 
 Before choosing or starting an issue, follow `docs/workflow/Claiming.md`
 "Choosing and claiming work": other sessions share this machine, and
-`tools/agent/issue.py` claims, reviews, publishes and cleans up an issue's
-work. A session's agents share its temporary directory: once it claims an
-issue, the issue's directory that `issue.py claim` printed (`$TMP` in
-`docs/workflow/Claiming.md`); before that, its own (in Claude Code, the
-scratchpad). Each agent works in a new directory of its own inside it
-(`mktemp -d -p <that directory>`) and never reuses one it did not create.
-
-In a worktree, Claude Code's isolation refuses a Bash call unless it can show
-that any git the call runs targets the worktree. It may refuse text handed to
-a shell or an interpreter (`bash -c`, a here-document, `python3 -`) and git
-pointed elsewhere (`git -C`). Run git as a plain command with literal paths.
-Write file content (a script, a pull request or issue body) with Write, and
-run multi-step logic as such a file with one plain command (`python3 -I
-<file>`, `bash <file>`).
+`tools/agent/issue.py` claims, publishes and cleans up an issue's work. Put
+scratch files in a fresh directory of your own (`mktemp -d -p <session temp
+dir>`, inside `$TMP` once claimed). In a worktree, run `git` as a plain
+command with literal paths and write scripts or message bodies as files
+rather than inline shell text.
 
 Report to the user briefly, in the user's language and plain words; commits,
 pull requests, issues and their comments are in English. Credit no AI agent
